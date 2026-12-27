@@ -37,10 +37,13 @@ const sayBtn = (text, lang = 'fr-FR', label = 'Écouter') =>
 
 /* ------------------------------------------------------------------ données de l'appareil */
 const KEY = 'mes-revisions-v1';
-const blank = () => ({ v: 1, reglages: { prenom: '', mail: '', taille: 1, theme: 'auto' }, quiz: {}, cartes: {}, nouv: {}, log: [], plan: {}, redac: {}, envoi: null, vu: null });
+const blank = () => ({ v: 1, reglages: { prenom: '', mail: '', taille: 1, theme: 'clair', themeChoisi: false }, quiz: {}, cartes: {}, nouv: {}, log: [], plan: {}, redac: {}, fb: {}, envoi: null, vu: null });
 let S;
 function load() {
-  try { const x = JSON.parse(localStorage.getItem(KEY)); if (x && x.v === 1) return Object.assign(blank(), x); } catch (e) { }
+  try {
+    const x = JSON.parse(localStorage.getItem(KEY));
+    if (x && x.v === 1) { const s = Object.assign(blank(), x); if (!s.reglages.themeChoisi) s.reglages.theme = 'clair'; return s; }
+  } catch (e) { }
   return blank();
 }
 function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Impossible d’enregistrer sur cet appareil.'); } }
@@ -169,6 +172,8 @@ function render() {
   if (p === 'cartes') { setTab('cartes'); return viewDecks(); }
   if (p === 'phrases' && a) { setTab('quiz'); return viewPhrases(a); }
   if (p === 'redac' && a) { setTab('quiz'); return viewRedac(a); }
+  if (p === 'fiches') { setTab('fiches'); return viewFiches(); }
+  if (p === 'fiche' && a) { setTab('fiches'); return viewFiche(a, b === 'feuille'); }
   if (p === 'planning') { setTab('planning'); return viewPlanning(); }
   if (p === 'resultats') { setTab('resultats'); return viewResults(); }
   if (p === 'reglages') { setTab(''); return viewSettings(); }
@@ -179,6 +184,7 @@ function actionLink(a) {
   if (a.k === 'quiz') return `<a class="btn light" href="#/quiz/${a.set}/${a.quiz}">Ouvrir le quiz</a>`;
   if (a.k === 'cartes') return `<a class="btn light" href="#/cartes/${a.set}">Mes cartes</a>`;
   if (a.k === 'redac') return `<a class="btn light" href="#/redac/${a.set}">Rédiger pas à pas</a>`;
+  if (a.k === 'fiche') return `<a class="btn light" href="#/fiche/${a.set}">Ma fiche</a><a class="btn light" href="#/fiche/${a.set}/feuille">Feuille blanche</a>`;
   return '';
 }
 
@@ -222,7 +228,7 @@ function viewHome() {
     h += `<div class="card"><div class="countdown"><div class="days"><b>${n}</b>${n > 1 ? 'jours' : 'jour'}</div>
       <div><div class="muted small">Prochaine évaluation</div><h2 style="margin:.1em 0">${esc(ev.t)}</h2>
       <div class="muted">${esc(fdate(ev.date))}${ev.h ? ', ' + esc(ev.h) : ''}</div></div></div>
-      ${ev.set ? `<div class="tools"><a class="btn" href="#/serie/${ev.set}">Réviser</a></div>` : ''}</div>`;
+      ${ev.set ? `<div class="tools"><a class="btn" href="#/fiche/${ev.set}">Ma fiche</a><a class="btn ghost" href="#/serie/${ev.set}">Quiz et activités</a></div>` : ''}</div>`;
   }
   h += `<div class="card"><h2>Aujourd’hui</h2>`;
   if (!day) h += `<p class="muted">Rien de prévu dans le planning aujourd’hui.</p>`;
@@ -265,7 +271,7 @@ function setCard(s, open) {
     <h3 style="margin:.4em 0"><a href="#/serie/${s.id}" style="color:inherit;text-decoration:none">${esc(s.t)}</a></h3>
     ${open ? s.quiz.map(z => `<div class="qrow"><div><div class="qt">${esc(z.t)}</div><div class="muted small">${z.q.length} questions</div></div>
       <div class="row">${scoreBadge(s.id, z)}<a class="btn light" href="#/quiz/${s.id}/${z.id}" aria-label="Commencer ${esc(z.t)}">Faire</a></div></div>`).join('') : ''}
-    <div class="tools">${open ? '' : `<a class="btn light" href="#/serie/${s.id}">${plural(s.quiz.length, 'quiz', 'quiz')}</a>`}
+    <div class="tools">${s.fiche ? `<a class="btn light" href="#/fiche/${s.id}">Fiche</a>` : ''}${open ? '' : `<a class="btn light" href="#/serie/${s.id}">${plural(s.quiz.length, 'quiz', 'quiz')}</a>`}
       <a class="btn light" href="#/cartes/${s.id}">Cartes${st.due ? ` <span class="badge">${st.due}</span>` : ''}</a>
       ${s.phrases ? `<a class="btn light" href="#/phrases/${s.id}">Phrases</a>` : ''}
       ${s.redac ? `<a class="btn light" href="#/redac/${s.id}">Rédaction</a>` : ''}
@@ -493,6 +499,52 @@ function viewRedac(sid, idx = 0) {
   };
 }
 
+/* ------------------------------------------------------------------ fiches de révision */
+function viewFiches() {
+  const up = C.sets.filter(s => s.fiche && upcoming(s)).sort((a, b) => a.date.localeCompare(b.date));
+  const past = C.sets.filter(s => s.fiche && !upcoming(s));
+  const byMat = {}; past.forEach(s => (byMat[s.mat] = byMat[s.mat] || []).push(s));
+  const item = s => `<a class="qrow" href="#/fiche/${s.id}" style="text-decoration:none;color:inherit">
+      <div>${chip(s.mat)}<div class="qt">${esc(s.t)}</div><div class="muted small">${esc(s.fiche.t)}</div></div><span class="btn light">Ouvrir</span></a>`;
+  let h = `<h1>Mes fiches de révision</h1>`;
+  h += up.length ? `<h2>Pour mes prochaines évaluations</h2><div class="card">${up.map(item).join('')}</div>` : '';
+  h += `<h2 style="margin-top:1.2em">Pour réviser plus tard</h2>` + Object.keys(byMat).sort((a, b) => matName(a).localeCompare(matName(b))).map(m =>
+    `<details class="fold card"><summary><span>${chip(m)} <span class="muted small">${plural(byMat[m].length, 'fiche')}</span></span></summary>${byMat[m].map(item).join('')}</details>`).join('');
+  h += `<div class="card soft small"><b>Comment réviser avec une fiche ?</b><br>1. Lis la fiche une fois, en écoutant si tu veux. 2. Ferme-la et fais la <b>feuille blanche</b> : écris tout ce dont tu te souviens. 3. Compare avec la fiche et complète ce qui manquait. 4. Termine par le quiz ou les cartes.</div>`;
+  app().innerHTML = h;
+}
+function viewFiche(id, feuille) {
+  const s = SET[id]; if (!s || !s.fiche) return go('#/fiches');
+  const f = s.fiche, m = matColor(s.mat);
+  S.fb = S.fb || {};
+  const sheet = `<div class="papier" style="--m:${m}" id="papier"><h1>${esc(f.t)}</h1>
+      <div class="muted small" style="line-height:1.4;margin-bottom:8px">${esc(matName(s.mat))} · ${esc(s.t)}${f.auto ? ' · les questions de tes quiz « Le cours », avec leur réponse' : ''}</div>${f.h}</div>`;
+  const blankSheet = `<div class="papier" style="--m:${m}"><h1>Feuille blanche</h1>
+      <p style="line-height:1.5">Sans regarder ta fiche, écris tout ce dont tu te souviens : les dates, les mots, les définitions, la méthode. 10 minutes, pas plus. Ensuite, compare.</p>
+      <textarea id="fb" spellcheck="true" lang="${(s.lang || 'fr-FR').slice(0, 2)}" aria-label="Ce dont je me souviens">${esc(S.fb[id] || '')}</textarea></div>`;
+  app().innerHTML = `<a class="back" href="#/fiches">← Mes fiches</a>
+    <div class="ficheacts">${feuille
+      ? `<button class="btn" id="compare">Je compare avec la fiche</button>`
+      : `<a class="btn light" href="#/fiche/${id}/feuille">Feuille blanche</a>`}
+      <a class="btn light" href="#/quiz/${id}/${s.quiz[0].id}">Je me teste</a><a class="btn light" href="#/cartes/${id}">Mes cartes</a></div>
+    ${feuille ? blankSheet + '<div id="cmp"></div>' : sheet}`;
+  const lang = s.lang || 'fr-FR';
+  const addSay = root => $$('h2', root).forEach(h2 => {
+    let t = h2.textContent + '. ', n = h2.nextElementSibling;
+    while (n && n.tagName !== 'H2') { t += ' ' + n.textContent; n = n.nextElementSibling; }
+    h2.insertAdjacentHTML('beforeend', sayBtn(t.slice(0, 3500), s.mat === 'es' || s.mat === 'en' ? 'fr-FR' : lang, 'Écouter'));
+  });
+  if (!feuille) { addSay($('#papier')); logIt({ k: 'fiche', set: id }); return; }
+  const ta = $('#fb');
+  ta.addEventListener('input', () => { S.fb[id] = ta.value; save(); });
+  $('#compare').onclick = () => {
+    $('#cmp').innerHTML = `<div class="pouce"><b>Compare</b> Ce qui est dans la fiche et pas sur ta feuille : complète-le en dessous de ta feuille blanche. C’est ça qui fait retenir.</div>` + sheet;
+    addSay($('#papier')); $('#compare').disabled = true;
+    logIt({ k: 'feuille', set: id, chars: ta.value.length, min: 10 });
+    $('#cmp').scrollIntoView({ behavior: 'smooth' });
+  };
+}
+
 /* ------------------------------------------------------------------ planning */
 function viewPlanning() {
   const t = today();
@@ -533,6 +585,7 @@ function reportText(per) {
   r.quiz.forEach(l => { const s = SET[l.set], z = getQuiz(l.set, l.quiz); lines.push(`- ${s ? matName(s.mat) : ''} · ${z ? z.t : l.quiz}${l.full ? '' : ' (erreurs refaites)'} : ${l.s}/${l.t} (${pct(l.s, l.t)} %) le ${fdate(l.d, { day: 'numeric', month: 'long' })}`); });
   lines.push('', `Cartes mémoire : ${r.cards} revues, ${r.cardsOk} sues`);
   lines.push(`Phrases à remettre dans l’ordre : ${r.phr.length} série(s)`, `Rédaction pas à pas : ${r.red.length} partie(s) rédigée(s)`);
+  lines.push(`Fiches de révision ouvertes : ${r.L.filter(l => l.k === 'fiche').length} · Feuilles blanches : ${r.L.filter(l => l.k === 'feuille').length}`);
   lines.push(`Planning : ${r.plan.length} séance(s) cochée(s)`);
   if (r.tags.length) lines.push('', 'Points à retravailler : ' + r.tags.map(([t, n]) => `${t} (${n})`).join(', '));
   lines.push('', 'Envoyé depuis l’appli Mes révisions');
@@ -569,7 +622,8 @@ function viewResults() {
   h += `<div class="card"><h2>Ce que j’ai fait</h2>${r.L.slice().reverse().slice(0, 30).map(l => {
     const s = SET[l.set || l.deck];
     const what = l.k === 'quiz' ? `Quiz ${getQuiz(l.set, l.quiz)?.t || ''} : ${l.s}/${l.t}` : l.k === 'cartes' ? `Cartes : ${l.ok}/${l.n} sues` : l.k === 'plan' ? 'Séance du planning cochée'
-      : l.k === 'phrases' ? 'Phrases remises dans l’ordre' : l.k === 'redac' ? `Rédaction, partie ${(l.part || 0) + 1}` : l.k === 'fichier' ? `Fichier ouvert : ${l.f}` : l.k;
+      : l.k === 'phrases' ? 'Phrases remises dans l’ordre' : l.k === 'redac' ? `Rédaction, partie ${(l.part || 0) + 1}` : l.k === 'fichier' ? `Fichier ouvert : ${l.f}`
+      : l.k === 'fiche' ? 'Fiche de révision lue' : l.k === 'feuille' ? 'Feuille blanche faite' : l.k;
     return `<div class="qrow"><span>${s ? chip(s.mat) + ' ' : ''}${esc(what)}</span><span class="muted small">${esc(fdate(l.d, { day: 'numeric', month: 'short' }))}</span></div>`;
   }).join('') || '<p class="muted">Rien pour cette période.</p>'}</div>`;
   app().innerHTML = h;
@@ -606,7 +660,7 @@ function viewSettings() {
   $('#prenom').addEventListener('input', e => { g.prenom = e.target.value.trim(); save(); });
   $('#mail').addEventListener('input', e => { g.mail = e.target.value.trim(); save(); });
   $$('[data-taille]').forEach(b => b.onclick = () => { g.taille = +b.dataset.taille; save(); applyLook(); render(); });
-  $$('[data-th]').forEach(b => b.onclick = () => { g.theme = b.dataset.th; save(); applyLook(); render(); });
+  $$('[data-th]').forEach(b => b.onclick = () => { g.theme = b.dataset.th; g.themeChoisi = true; save(); applyLook(); render(); });
   const i2 = $('#install2'); if (i2) i2.onclick = async () => { installEvt.prompt(); await installEvt.userChoice; installEvt = null; render(); };
   $('#reset').onclick = () => { if (confirm('Effacer tous tes scores, tes cartes et ton planning coché ? Ce n’est pas réversible.')) { const keep = S.reglages; S = blank(); S.reglages = keep; save(); toast('Progression effacée.'); go('#/'); } };
 }
