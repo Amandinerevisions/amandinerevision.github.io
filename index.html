@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mes révisions</title>
+<meta name="description" content="Quiz, cartes mémoire et planning de révision.">
+<meta name="theme-color" content="#662e9b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/favicon-48.png" type="image/png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/"><img src="icons/icon-192.png" alt="" width="34" height="34"><span>Mes révisions</span></a>
+  <a class="gear" href="#/reglages" aria-label="Réglages" title="Réglages">
+    <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1L15 3h-4l-.4 2.9a7.6 7.6 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.6 7.6 0 0 0 1.7 1L11 21h4l.4-2.9a7.6 7.6 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg>
+  </a>
+</header>
+<main id="app" tabindex="-1"><p class="loading">Chargement…</p></main>
+<nav class="tabs" aria-label="Navigation">
+  <a href="#/" data-tab="home"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2" fill="currentColor"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M5.3 5.3l1.7 1.7M17 17l1.7 1.7M5.3 18.7 7 17M17 7l1.7-1.7"/></g></svg><span>Aujourd’hui</span></a>
+  <a href="#/quiz" data-tab="quiz"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-5 4v-4H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm8 2.5a3 3 0 0 0-3 3h2a1 1 0 1 1 1.4.9c-.9.4-1.4 1.1-1.4 2.1v.5h2v-.4c0-.2.1-.4.4-.5A3 3 0 0 0 12 6.5zM11 14v2h2v-2z"/></svg><span>Quiz</span></a>
+  <a href="#/cartes" data-tab="cartes"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="14" height="13" rx="2.5" fill="currentColor" opacity=".45"/><rect x="7" y="4" width="14" height="13" rx="2.5" fill="currentColor"/></svg><span>Cartes</span></a>
+  <a href="#/planning" data-tab="planning"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7 2h2v2h6V2h2v2h2a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2zm-2 7v10h14V9zm2 2h4v4H7z"/></svg><span>Planning</span></a>
+  <a href="#/resultats" data-tab="resultats"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 20h18v2H3zM5 11h3v7H5zm5.5-5h3v12h-3zM16 14h3v4h-3z"/></svg><span>Résultats</span></a>
+</nav>
+<div id="overlay" hidden></div>
+<script src="app.js" defer></script>
+</body>
+</html>
