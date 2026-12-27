@@ -157,7 +157,7 @@ function timerReset() { clearInterval(TIMER.id); Object.assign(TIMER, { left: 25
 const app = () => $('#app');
 let current = null;   // activité en cours (quiz, cartes, phrases)
 function go(h) { location.hash = h; }
-window.addEventListener('hashchange', () => { current = null; render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => { stopMic(); current = null; render(); window.scrollTo(0, 0); });
 function setTab(t) { $$('.tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === t)); }
 function render() {
   if (!C) return;
@@ -475,6 +475,7 @@ function viewRedac(sid, idx = 0) {
       <div class="muted small" style="margin:8px 0 4px">Débuts de phrase (touche pour les ajouter) :</div>
       <div class="pool">${p.chips.map(c => `<button class="starter" data-chip="${esc(c)}">${esc(c)}</button>`).join('')}</div>
       <label for="ta" class="muted small">Ma réponse (elle reste sur cet appareil) :</label>
+      <div class="tools" style="margin:4px 0 8px">${micBtn('ta')}</div>
       <textarea id="ta" spellcheck="true" lang="${lang.slice(0, 2)}">${esc(saved)}</textarea>
       <div class="tools"><button class="btn ghost" id="chr">Chrono : démarrer</button><span class="timer" id="chrv" style="font-size:1.4rem">00:00</span></div>
       <div class="tools"><button class="btn light" id="model">Voir la réponse modèle</button></div><div id="mod"></div></div>
@@ -483,6 +484,7 @@ function viewRedac(sid, idx = 0) {
       <button class="btn" id="done">${idx + 1 < parts.length ? 'J’ai fini, partie suivante' : 'J’ai fini !'}</button></div>`;
   const ta = $('#ta');
   ta.addEventListener('input', () => { S.redac[sid][idx] = ta.value; save(); });
+  bindMic(ta, lang);
   $$('[data-chip]').forEach(b => b.onclick = () => { const v = ta.value; ta.value = (v && !/\s$/.test(v) ? v + ' ' : v) + b.dataset.chip.replace(/…$/, ' '); ta.focus(); ta.dispatchEvent(new Event('input')); });
   $('#model').onclick = () => { $('#mod').innerHTML = p.models.map(([lab, txt]) => `<div class="model">${lab ? `<b>${esc(lab)}</b><br>` : ''}${esc(txt)}<div style="margin-top:6px">${sayBtn(txt, lang)}</div></div>`).join('') + '<p class="muted small">Compare avec ta réponse : qu’est-ce qui te manquait ? Complète ta réponse.</p>'; };
   $('#chr').onclick = () => {
@@ -492,10 +494,62 @@ function viewRedac(sid, idx = 0) {
   };
   const prev = $('#prev'); if (prev) prev.onclick = () => { viewRedac(sid, idx - 1); window.scrollTo(0, 0); };
   $('#done').onclick = () => {
+    stopMic();
     logIt({ k: 'redac', set: sid, part: idx, chars: ta.value.length, min: Math.min(40, Math.max(1, Math.round(chrono.t / 60))) });
     clearInterval(chrono.id);
     if (idx + 1 < parts.length) { viewRedac(sid, idx + 1); window.scrollTo(0, 0); }
     else { toast('Bravo, tu as rédigé toutes les parties !'); go('#/serie/' + sid); }
+  };
+}
+
+/* ------------------------------------------------------------------ dictée (reconnaissance vocale de Chrome) */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null;
+const micBtn = id => SR
+  ? `<button class="btn ghost mic" type="button" data-mic="${id}">🎤 Dicter</button><span class="interim muted small" id="interim-${id}"></span>`
+  : `<span class="muted small">Pour dicter : touche le micro de ton clavier.</span>`;
+function insertText(ta, txt) {
+  txt = txt.trim(); if (!txt) return;
+  txt = txt.replace(/\s*point à la ligne\s*/gi, '.\n').replace(/\s*point d['’]interrogation/gi, ' ?').replace(/\s*point d['’]exclamation/gi, ' !')
+    .replace(/\s*virgule\s*/gi, ', ').replace(/\s*à la ligne\s*/gi, '\n');
+  const pos = ta.selectionStart ?? ta.value.length, before = ta.value.slice(0, pos), after = ta.value.slice(pos);
+  const prev = before.replace(/\s+$/, '');
+  if (!prev || /[.!?\n]$/.test(prev) || /\n\s*$/.test(before)) txt = txt.charAt(0).toUpperCase() + txt.slice(1);
+  const sep = before && !/\s$/.test(before) ? ' ' : '';
+  ta.value = before + sep + txt + after;
+  const c = (before + sep + txt).length; ta.selectionStart = ta.selectionEnd = c;
+  ta.dispatchEvent(new Event('input'));
+}
+function stopMic() {
+  if (rec) { const r = rec; rec = null; r.active = false; try { r.stop(); } catch (e) { } }
+  $$('[data-mic]').forEach(b => { b.classList.remove('on'); b.textContent = '🎤 Dicter'; });
+  $$('.interim').forEach(i => { i.textContent = ''; });
+}
+function bindMic(ta, lang) {
+  const b = $(`[data-mic="${ta.id}"]`); if (!b) return;
+  b.onclick = () => {
+    if (rec) { stopMic(); return; }
+    const r = new SR(); r.lang = lang; r.continuous = false; r.interimResults = true; r.active = true; rec = r;
+    const live = $(`#interim-${ta.id}`);
+    r.onresult = e => {
+      let interim = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const res = e.results[i];
+        if (res.isFinal) insertText(ta, res[0].transcript); else interim += res[0].transcript;
+      }
+      if (live) live.textContent = interim ? '… ' + interim : '';
+    };
+    r.onerror = e => {
+      if (e.error === 'no-speech' || e.error === 'aborted') return;
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') toast('Autorise le micro pour cette appli dans Chrome, puis réessaie.');
+      else if (e.error === 'network') toast('Il faut internet pour la dictée.');
+      else toast('La dictée s’est arrêtée. Réessaie.');
+      stopMic();
+    };
+    r.onend = () => { if (live) live.textContent = ''; if (r.active && rec === r) { try { r.start(); } catch (e) { stopMic(); } } };
+    try { r.start(); } catch (e) { stopMic(); toast('La dictée n’a pas pu démarrer.'); return; }
+    b.classList.add('on'); b.textContent = '⏹ J’arrête la dictée';
+    ta.focus({ preventScroll: true });
   };
 }
 
@@ -521,7 +575,9 @@ function viewFiche(id, feuille) {
       <div class="muted small" style="line-height:1.4;margin-bottom:8px">${esc(matName(s.mat))} · ${esc(s.t)}${f.auto ? ' · les questions de tes quiz « Le cours », avec leur réponse' : ''}</div>${f.h}</div>`;
   const blankSheet = `<div class="papier" style="--m:${m}"><h1>Feuille blanche</h1>
       <p style="line-height:1.5">Sans regarder ta fiche, écris tout ce dont tu te souviens : les dates, les mots, les définitions, la méthode. 10 minutes, pas plus. Ensuite, compare.</p>
-      <textarea id="fb" spellcheck="true" lang="${(s.lang || 'fr-FR').slice(0, 2)}" aria-label="Ce dont je me souviens">${esc(S.fb[id] || '')}</textarea></div>`;
+      <div class="ficheacts">${micBtn('fb')}</div>
+      <textarea id="fb" spellcheck="true" lang="fr" aria-label="Ce dont je me souviens">${esc(S.fb[id] || '')}</textarea>
+      <p class="muted small" style="line-height:1.4">En dictant, dis « virgule » ou « point à la ligne » pour la ponctuation.</p></div>`;
   app().innerHTML = `<a class="back" href="#/fiches">← Mes fiches</a>
     <div class="ficheacts">${feuille
       ? `<button class="btn" id="compare">Je compare avec la fiche</button>`
@@ -537,7 +593,9 @@ function viewFiche(id, feuille) {
   if (!feuille) { addSay($('#papier')); logIt({ k: 'fiche', set: id }); return; }
   const ta = $('#fb');
   ta.addEventListener('input', () => { S.fb[id] = ta.value; save(); });
+  bindMic(ta, 'fr-FR');
   $('#compare').onclick = () => {
+    stopMic();
     $('#cmp').innerHTML = `<div class="pouce"><b>Compare</b> Ce qui est dans la fiche et pas sur ta feuille : complète-le en dessous de ta feuille blanche. C’est ça qui fait retenir.</div>` + sheet;
     addSay($('#papier')); $('#compare').disabled = true;
     logIt({ k: 'feuille', set: id, chars: ta.value.length, min: 10 });

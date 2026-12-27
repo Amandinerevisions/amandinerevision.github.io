@@ -239,3 +239,6 @@ textarea:focus,input:focus{outline:3px solid var(--acc2);border-color:var(--acc)
   .papier table{font-size:.82rem}
   .papier td,.papier th{padding:4px 5px}
 }
+
+.mic.on{background:var(--ko);border-color:var(--ko);color:#fff}
+.interim{font-style:italic;align-self:center}
