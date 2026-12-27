@@ -1,6 +1,6 @@
 /* Mes révisions : fonctionne hors connexion.
    L'appli est gardée en cache ; content.json est d'abord demandé au réseau (nouveaux quiz), sinon pris dans le cache. */
-const VERSION = 'v3-2026-12-27';
+const VERSION = 'v4-2026-12-27';
 const CACHE = 'mes-revisions-' + VERSION;
 const SHELL = [
   './', 'index.html', 'app.css', 'app.js', 'content.json', 'manifest.webmanifest',
@@ -11,7 +11,8 @@ const SHELL = [
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  // cache: 'reload' : on prend les fichiers neufs sur le serveur, pas ceux du cache du navigateur
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
