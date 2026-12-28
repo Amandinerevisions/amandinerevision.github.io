@@ -875,7 +875,7 @@ function viewCode() {
       <label class="field" style="margin-top:12px"><span>Date</span><input type="date" id="cdate" value="${today()}" max="${today()}" class="num"></label>
       <div class="field"><span>Où ?</span><div class="seg">${Object.entries(CODE_SRC).map(([k, l]) => `<button data-src="${k}" class="${codeSrc === k ? 'on' : ''}">${l[0].toUpperCase() + l.slice(1)}</button>`).join('')}</div></div>
       <button class="btn wide" id="csave">Enregistrer</button>
-      <p class="muted small">Objectif : ${obj} bonnes réponses sur 40, comme à l’examen. Une série notée = 2 étoiles.</p></div>`;
+      <p class="muted small">Objectif : ${obj} bonnes réponses sur 40, comme à l’examen. Une série notée = 1 étoile.</p></div>`;
   if (se.length) h += `<div class="card"><h2>Mes progrès</h2>${codeChart(se) || '<p class="muted small">La courbe apparaît dès la 2e série.</p>'}
       ${suite >= 5 ? '<div class="pouce"><b>Bravo !</b> 5 séries réussies de suite : tu es sans doute prête. Parles-en à ton auto-école.</div>' : ''}
       <details class="fold"${se.length <= 6 ? ' open' : ''}><summary>Mes séries (${se.length})</summary>${se.slice().reverse().map(x => `<div class="qrow"><span>${esc(fdate(x.d, { day: 'numeric', month: 'long' }))} <span class="muted small">${esc(CODE_SRC[x.src] || '')}</span></span>
@@ -902,8 +902,8 @@ function viewCode() {
 
 /* ------------------------------------------------------------------ récompenses : étoiles, niveaux, badges, paliers
    Les étoiles récompensent l'effort et la régularité. Elles sont recalculées à partir du journal : on ne les perd jamais. */
-const GAIN = { plan: 3, quiz: 2, cartes: 2, phrases: 2, redac: 2, fiche: 1, feuille: 3, code: 2, pomo: 2 };
-const MAX_JOUR = 40, BONUS_JOUR = 2, BONUS_SUITE = 5;
+const GAIN = { plan: 2, quiz: 1, cartes: 1, phrases: 1, redac: 1, fiche: 1, feuille: 2, code: 1, pomo: 1 };
+const MAX_JOUR = 20, BONUS_JOUR = 1, BONUS_SUITE = 3;
 const PALIERS_DEF = [[50, 'Choisir le repas ou le dessert du week-end'], [120, 'Une séance de cinéma'],
   [200, 'Une activité ensemble, au choix (jeu, pâtisserie, balade…)'], [300, 'Une sortie (bowling, patinoire, escape game…)'],
   [420, '20 € à dépenser comme tu veux'], [600, 'Une sortie shopping avec 50 €']];
@@ -926,8 +926,7 @@ function starsByDay() {
   S.log.forEach(l => {
     let n = 0;
     if (l.k === 'plan') { if (seen.has(l.key) || !S.plan[l.key]) return; seen.add(l.key); n = GAIN.plan; }
-    else if (l.k === 'quiz') n = l.full ? 2 : 3;          // refaire ses erreurs : un effort de plus
-    else if (l.k === 'cartes') n = l.n >= 5 ? 2 : l.n > 0 ? 1 : 0;
+    else if (l.k === 'cartes') n = l.n >= 5 ? GAIN.cartes : 0;
     else n = GAIN[l.k] || 0;
     if (n) raw[l.d] = (raw[l.d] || 0) + n;
   });
@@ -1009,7 +1008,7 @@ function confetti(n = 60) {
 function starGain(n) {
   const t = $('#stars-top'); if (t) { t.classList.remove('pop'); void t.offsetWidth; t.classList.add('pop'); }
   toast(`+${n} ★  ${BRAVO[Math.floor(Math.random() * BRAVO.length)]}`, 2600);
-  confetti(n >= 3 ? 70 : 35);
+  confetti(n >= 2 ? 70 : 35);
 }
 function showCeleb() {
   if (window.__NOCELEB) { celebQ = []; return; }
@@ -1055,9 +1054,9 @@ function viewStars() {
   const got = BADGES.filter(b => r.badges[b[0]]).length;
   h += `<div class="card"><h2>Mes badges <span class="muted small">${got}/${BADGES.length}</span></h2><div class="bdgs">${BADGES.map(b => `<div class="bdg${r.badges[b[0]] ? ' on' : ''}"><span class="bi" aria-hidden="true">${b[1]}</span><b>${esc(b[2])}</b><span class="small muted">${esc(b[3])}</span></div>`).join('')}</div></div>`;
   h += `<div class="card"><h2>Comment gagner des étoiles</h2><table class="gain">${[
-      ['Séance du planning cochée', 3], ['Séance de minuteur terminée', 2], ['Quiz terminé', 2], ['Refaire ses erreurs', 3], ['Séance de cartes (5 cartes ou plus)', 2],
-      ['Feuille blanche', 3], ['Fiche de révision lue', 1], ['Phrases ou partie de rédaction', 2], ['Série de code notée', 2],
-      ['Bonus : chaque jour où tu travailles', 2], ['Bonus : 5 jours de suite (puis 10, 15…)', 5]].map(([l, n]) => `<tr><td>${l}</td><td><b>+${n} ★</b></td></tr>`).join('')}</table>
+      ['Séance du planning cochée', GAIN.plan], ['Feuille blanche', GAIN.feuille], ['Séance de minuteur terminée', GAIN.pomo], ['Quiz terminé (ou erreurs refaites)', GAIN.quiz],
+      ['Séance de cartes (5 cartes ou plus)', GAIN.cartes], ['Fiche de révision lue', GAIN.fiche], ['Phrases ou partie de rédaction', GAIN.redac], ['Série de code notée', GAIN.code],
+      ['Bonus : chaque jour où tu travailles', BONUS_JOUR], ['Bonus : 5 jours de suite (puis 10, 15…)', BONUS_SUITE]].map(([l, n]) => `<tr><td>${l}</td><td><b>+${n} ★</b></td></tr>`).join('')}</table>
     <p class="muted small">Ce qui compte, c’est l’effort : même un quiz raté rapporte des étoiles. Tu ne perds jamais tes étoiles. Au maximum ${MAX_JOUR} ★ par jour, sans compter les bonus.</p></div>`;
   app().innerHTML = h;
   $$('[data-give]').forEach(b => b.onclick = () => { r.donnees[b.dataset.give] = nowISO(); save(); confetti(50); render(); });
@@ -1129,6 +1128,7 @@ async function start() {
   try { await loadContent(); }
   catch (e) { app().innerHTML = `<div class="card"><h2>Pas de connexion</h2><p>Ouvre l’appli une première fois avec internet. Ensuite, elle marchera aussi sans connexion.</p><button class="btn" onclick="location.reload()">Réessayer</button></div>`; return; }
   if (!S.recomp) { R(); rewardsCheck(true); save(); }
+  else { const tot = starsTotal(), r = R(); Object.keys(r.atteints).forEach(n => { if (+n > tot && !r.donnees[n]) delete r.atteints[n]; }); }
   if (S.timer && S.timer.run) { tCheck(); if (T().run) { startTLoop(); tWakeOn(); } }
   render();
   if ('serviceWorker' in navigator && window.isSecureContext) {
