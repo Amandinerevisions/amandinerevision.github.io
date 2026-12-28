@@ -96,7 +96,7 @@ function deckCards(set) {
     const cours = z.id.startsWith('q1') || set.mat === 'maths';
     z.q.forEach(q => {
       const id = `q:${set.id}:${z.id}:${hash(q.q + q.doc)}`;
-      const card = { id, set: set.id, f: q.q, doc: q.doc, b: q.o[0], x: q.x, lang: 'fr-FR', quiz: true };
+      const card = { id, set: set.id, f: q.q, doc: q.doc, b: q.o.slice(0, q.n || 1).join(' · '), x: q.x, lang: 'fr-FR', quiz: true };
       if ((cours && !q.doc) || S.cartes[id]) out.push(card);
     });
   });
@@ -401,7 +401,7 @@ function viewSets() {
   const byMat = {}; past.forEach(s => (byMat[s.mat] = byMat[s.mat] || []).push(s));
   let h = `<h1>Mes quiz</h1>`;
   if (SET.code) h += `<div class="card set" style="--m:${matColor('code')}"><div class="spread"><div>${chip('code')}</div><span class="muted small">${esc(SET.code.quand || '')}</span></div>
-    <h3 style="margin:.4em 0"><a href="#/code" style="color:inherit;text-decoration:none">Code de la route</a></h3><div class="muted small">Les 10 thèmes de l’examen, les panneaux, mes séries.</div>
+    <h3 style="margin:.4em 0"><a href="#/code" style="color:inherit;text-decoration:none">Code de la route</a></h3><div class="muted small">Niveau examen, examens blancs, panneaux, mes séries.</div>
     <div class="tools"><a class="btn" href="#/code">Ouvrir</a></div></div>`;
   h += up.length ? `<h2>Pour mes prochaines évaluations</h2>` + up.map(s => setCard(s, true)).join('') : `<p class="muted">Pas d’évaluation à venir pour l’instant.</p>`;
   h += `<h2 style="margin-top:1.2em">Pour réviser plus tard</h2><p class="muted small">Les évaluations déjà passées : utile avant un bilan ou un contrôle de fin de trimestre.</p>`;
@@ -427,25 +427,37 @@ function quizStep() {
   const q0 = current, s = SET[q0.sid], z = getQuiz(q0.sid, q0.qid);
   if (q0.pos >= q0.order.length) return quizEnd();
   const q = z.q[q0.order[q0.pos]];
-  q0.opts = shuffle(q.o.map((t, i) => ({ t, good: i === 0 }))); q0.answered = false;
+  const nb = q.n || 1;
+  q0.opts = shuffle(q.o.map((t, i) => ({ t, good: i < nb }))); q0.answered = false; q0.picked = new Set();
   app().innerHTML = `<div class="qhead"><a class="back" href="#/serie/${s.id}" aria-label="Quitter le quiz">✕</a>
       <div class="bar" aria-hidden="true"><i style="width:${pct(q0.pos, q0.order.length)}%"></i></div><span class="muted small">${q0.pos + 1}/${q0.order.length}</span></div>
     <div class="muted small">${chip(s.mat)} ${esc(z.t)}</div>
     ${q.doc ? `<div class="doc" style="--m:${matColor(s.mat)}">${q.doc}</div>` : ''}
     <div class="qtext">${q.q}</div>
     <div class="row" style="margin:-6px 0 12px">${sayBtn(q.q + ' ' + q0.opts.map(o => o.t).join(' ; '), 'fr-FR')}${q.tag ? `<span class="tag">${esc(q.tag)}</span>` : ''}</div>
-    <div class="opts">${q0.opts.map((o, i) => `<button class="opt" data-i="${i}">${o.t}</button>`).join('')}</div>
+    ${nb > 1 ? `<div class="multi">Plusieurs réponses : coche les <b>${nb}</b> bonnes réponses.</div>` : ''}
+    <div class="opts">${q0.opts.map((o, i) => `<button class="opt${nb > 1 ? ' pick' : ''}" data-i="${i}"${nb > 1 ? ' aria-pressed="false"' : ''}>${o.t}</button>`).join('')}</div>
+    ${nb > 1 ? `<div class="next"><button class="btn wide" id="valq" disabled>Valider (0/${nb})</button></div>` : ''}
     <div id="after"></div>`;
-  $$('.opt').forEach(b => b.addEventListener('click', () => quizAnswer(+b.dataset.i)));
+  if (nb === 1) { $$('.opt').forEach(b => b.addEventListener('click', () => quizAnswer([+b.dataset.i]))); return; }
+  $$('.opt').forEach(b => b.addEventListener('click', () => {
+    if (q0.answered) return;
+    const i = +b.dataset.i;
+    if (q0.picked.has(i)) q0.picked.delete(i); else if (q0.picked.size < nb) q0.picked.add(i); else return toast(`Tu as déjà coché ${nb} réponses : décoche-en une.`);
+    b.classList.toggle('on', q0.picked.has(i)); b.setAttribute('aria-pressed', q0.picked.has(i));
+    const v = $('#valq'); v.textContent = `Valider (${q0.picked.size}/${nb})`; v.disabled = q0.picked.size !== nb;
+  }));
+  $('#valq').onclick = () => { $('#valq').closest('.next').remove(); quizAnswer([...q0.picked]); };
 }
-function quizAnswer(i) {
+function quizAnswer(sel) {
   const q0 = current; if (!q0 || q0.answered) return; q0.answered = true;
-  const s = SET[q0.sid], z = getQuiz(q0.sid, q0.qid), idx = q0.order[q0.pos], q = z.q[idx];
-  const good = q0.opts[i].good;
-  $$('.opt').forEach((b, j) => { b.disabled = true; if (q0.opts[j].good) b.classList.add('ok'); else if (j === i) b.classList.add('ko'); });
+  const s = SET[q0.sid], z = getQuiz(q0.sid, q0.qid), idx = q0.order[q0.pos], q = z.q[idx], nb = q.n || 1;
+  const good = sel.length === nb && sel.every(j => q0.opts[j].good);
+  $$('.opt').forEach((b, j) => { b.disabled = true;
+    if (q0.opts[j].good) b.classList.add('ok', ...(sel.includes(j) || nb === 1 ? [] : ['missed'])); else if (sel.includes(j)) b.classList.add('ko'); });
   if (good) q0.ok++; else { q0.wrong.push(idx); enrolError(`q:${s.id}:${z.id}:${hash(q.q + q.doc)}`); save(); }
   $('#after').innerHTML = `<div class="expl ${good ? 'ok' : 'ko'}"><b>${good ? 'Bonne réponse !' : 'Pas tout à fait.'}</b>
-      ${good ? '' : `<div>La bonne réponse : <b>${q.o[0]}</b></div>`}${q.x ? `<div style="margin-top:6px">${q.x}</div>` : ''}
+      ${good ? '' : nb > 1 ? `<div>Les bonnes réponses : ${q.o.slice(0, nb).map(t => `<b>${t}</b>`).join(' · ')}</div>` : `<div>La bonne réponse : <b>${q.o[0]}</b></div>`}${q.x ? `<div style="margin-top:6px">${q.x}</div>` : ''}
       ${good ? '' : '<div class="small muted" style="margin-top:6px">Cette question est ajoutée à tes cartes à revoir.</div>'}</div>
     <div class="next"><button class="btn wide" id="nextq">${q0.pos + 1 < q0.order.length ? 'Question suivante' : 'Voir mon résultat'}</button></div>`;
   $('#nextq').onclick = () => { q0.pos++; quizStep(); window.scrollTo(0, 0); };
@@ -459,7 +471,14 @@ function quizEnd() {
   if (full) { r.best = Math.max(r.best ?? 0, q0.ok); r.last = q0.ok; }
   r.n++; r.hist.push({ d: today(), s: q0.ok, t: n, full });
   logIt({ k: 'quiz', set: s.id, quiz: z.id, s: q0.ok, t: n, full, min, tags: q0.wrong.map(i => z.q[i].tag).filter(Boolean) });
-  const msg = p >= 90 ? 'Excellent !' : p >= 70 ? 'Très bien !' : p >= 50 ? 'Bien, continue !' : 'C’est en se trompant qu’on apprend.';
+  let msg = p >= 90 ? 'Excellent !' : p >= 70 ? 'Très bien !' : p >= 50 ? 'Bien, continue !' : 'C’est en se trompant qu’on apprend.';
+  if (z.exam && full) {
+    const obj = codeCfg().objectif, x = { id: Date.now(), d: today(), s: Math.round(q0.ok * 40 / n), n: 40, src: 'exapp' };
+    if (!S.code) S.code = { series: [] };
+    S.code.series.push(x); save();
+    logIt({ k: 'code', id: x.id, s: x.s, n: 40, src: 'exapp', dd: x.d });
+    msg = x.s >= obj ? `Examen réussi : ${x.s}/40 ! 🎉` : `Pas encore : il faut ${obj}/40. Continue, tu progresses !`;
+  }
   const wrong = q0.wrong.slice();
   app().innerHTML = `<div class="card" style="text-align:center"><div class="muted">${chip(s.mat)} ${esc(z.t)}</div>
       <div class="big" style="margin:.4em 0">${q0.ok} / ${n}</div><h2>${msg}</h2>
@@ -467,7 +486,7 @@ function quizEnd() {
       ${wrong.length ? `<p>Tes ${plural(wrong.length, 'erreur')} ${wrong.length > 1 ? 'sont' : 'est'} dans tes cartes : tu les reverras demain.</p>` : '<p>Aucune erreur, bravo !</p>'}
       <div class="tools" style="justify-content:center">${wrong.length ? '<button class="btn" id="redo">Refaire mes erreurs</button>' : ''}
       <button class="btn ghost" id="again">Tout refaire</button><a class="btn ghost" href="#/serie/${s.id}">Retour</a></div></div>
-    ${wrong.length ? `<div class="card"><h3>À retenir</h3><ol class="endlist">${wrong.map(i => { const q = z.q[i]; return `<li>${q.doc && q.doc.includes('class="sign"') ? q.doc : ''}<div>${q.q}</div><div><b>${q.o[0]}</b></div>${q.x ? `<div class="muted small">${q.x}</div>` : ''}</li>`; }).join('')}</ol></div>` : ''}`;
+    ${wrong.length ? `<div class="card"><h3>À retenir</h3><ol class="endlist">${wrong.map(i => { const q = z.q[i]; return `<li>${q.doc && q.doc.includes('class="sign"') ? q.doc : ''}<div>${q.q}</div><div>${q.o.slice(0, q.n || 1).map(t => `<b>${t}</b>`).join(' · ')}</div>${q.x ? `<div class="muted small">${q.x}</div>` : ''}</li>`; }).join('')}</ol></div>` : ''}`;
   const redo = $('#redo'); if (redo) redo.onclick = () => { viewQuiz(s.id, z.id, shuffle(wrong)); window.scrollTo(0, 0); };
   $('#again').onclick = () => { viewQuiz(s.id, z.id); window.scrollTo(0, 0); };
 }
@@ -814,7 +833,7 @@ function viewResults() {
 }
 
 /* ------------------------------------------------------------------ code de la route */
-const CODE_SRC = { appli: 'appli ou site', salle: 'en salle', blanc: 'examen blanc' };
+const CODE_SRC = { appli: 'appli ou site', salle: 'en salle', blanc: 'examen blanc', exapp: 'examen blanc de Mes révisions' };
 const CODE_SEANCE_JOURS = [2, 3];   // mardi et mercredi : séances de code à l'auto-école (après la fin du planning)
 const codeCfg = () => C.code || { objectif: 35, sur: 40, themes: [] };
 function codeSeries() { return ((S.code && S.code.series) || []).slice().sort((a, b) => a.d.localeCompare(b.d) || a.id - b.id); }
@@ -822,9 +841,9 @@ const codeOk = x => x.s / x.n >= codeCfg().objectif / codeCfg().sur;
 function codeSessionDay(date) { const d = planDay(date); if (d) return !!d.code; return CODE_SEANCE_JOURS.includes(toDate(date).getDay()); }
 function codeTheme(date) {   // le thème du jour : d'abord ceux jamais faits, puis le moins réussi
   if (S.codeJour && S.codeJour.d === date) return S.codeJour.t;
-  const th = codeCfg().themes.filter(id => getQuiz('code', id));
+  const set = codeCfg().set || 'code', th = codeCfg().themes.filter(id => getQuiz(set, id));
   if (!th.length) return null;
-  const sc = th.map(id => { const b = bestOf('code', id); return [id, b == null ? -1 : pct(b, getQuiz('code', id).q.length)]; });
+  const sc = th.map(id => { const b = bestOf(set, id); return [id, b == null ? -1 : pct(b, getQuiz(set, id).q.length)]; });
   const min = Math.min(...sc.map(x => x[1])), t = sc.find(x => x[1] === min)[0];
   if (date === today()) { S.codeJour = { d: date, t }; save(); }
   return t;
@@ -835,8 +854,8 @@ function codeBloc(date) {
   if (codeSessionDay(date)) return { mat: 'code', t: 'Code : après ta séance', d: 'Note le score de ta série dans « Mes séries de code », puis 5 minutes de cartes des panneaux.', h: '5 min', a: { k: 'code' } };
   const k = ((daysBetween('2026-12-28', date) % 3) + 3) % 3;
   if (k === 0) {
-    const t = date === today() ? codeTheme(date) : null, z = t && getQuiz('code', t);
-    return { mat: 'code', t: 'Moment de code', d: z ? `Le quiz du thème « ${z.t} ». Lis bien chaque explication.` : 'Le quiz d’un thème du code (celui où tu as le plus de mal).', h: '10–15 min', a: z ? { k: 'quiz', set: 'code', quiz: t } : { k: 'code' } };
+    const set = codeCfg().set || 'code', t = date === today() ? codeTheme(date) : null, z = t && getQuiz(set, t);
+    return { mat: 'code', t: 'Moment de code', d: z ? `Le quiz « ${z.t} ». Lis bien chaque explication.` : 'Le quiz d’un thème du code (celui où tu as le plus de mal).', h: '10–15 min', a: z ? { k: 'quiz', set, quiz: t } : { k: 'code' } };
   }
   if (k === 1) return { mat: 'code', t: 'Moment de code', d: 'Tes cartes des panneaux (et des chiffres à connaître).', h: '10 min', a: { k: 'cartes', set: 'code-pan' } };
   return { mat: 'code', t: 'Moment de code', d: 'Une série sur Codes Rousseau (appli ou site), puis note ton score ici.', h: '15 min', a: { k: 'code' } };
@@ -873,14 +892,14 @@ function viewCode() {
     <div class="card" style="margin-top:14px"><h2>Noter une série</h2>
       <div class="row"><label class="field" style="margin:0"><span>Bonnes réponses</span><input type="number" id="cs" min="0" max="40" step="1" inputmode="numeric" class="num"></label><b style="font-size:1.3rem;margin-top:24px">/ 40</b></div>
       <label class="field" style="margin-top:12px"><span>Date</span><input type="date" id="cdate" value="${today()}" max="${today()}" class="num"></label>
-      <div class="field"><span>Où ?</span><div class="seg">${Object.entries(CODE_SRC).map(([k, l]) => `<button data-src="${k}" class="${codeSrc === k ? 'on' : ''}">${l[0].toUpperCase() + l.slice(1)}</button>`).join('')}</div></div>
+      <div class="field"><span>Où ?</span><div class="seg">${Object.entries(CODE_SRC).filter(([k]) => k !== 'exapp').map(([k, l]) => `<button data-src="${k}" class="${codeSrc === k ? 'on' : ''}">${l[0].toUpperCase() + l.slice(1)}</button>`).join('')}</div></div>
       <button class="btn wide" id="csave">Enregistrer</button>
       <p class="muted small">Objectif : ${obj} bonnes réponses sur 40, comme à l’examen. Une série notée = 1 étoile.</p></div>`;
   if (se.length) h += `<div class="card"><h2>Mes progrès</h2>${codeChart(se) || '<p class="muted small">La courbe apparaît dès la 2e série.</p>'}
       ${suite >= 5 ? '<div class="pouce"><b>Bravo !</b> 5 séries réussies de suite : tu es sans doute prête. Parles-en à ton auto-école.</div>' : ''}
       <details class="fold"${se.length <= 6 ? ' open' : ''}><summary>Mes séries (${se.length})</summary>${se.slice().reverse().map(x => `<div class="qrow"><span>${esc(fdate(x.d, { day: 'numeric', month: 'long' }))} <span class="muted small">${esc(CODE_SRC[x.src] || '')}</span></span>
         <span class="row"><span class="score ${codeOk(x) ? 'g' : x.s >= 30 ? 'm' : 'b'}">${x.s}/${x.n}</span><button class="btn ghost small" data-cdel="${x.id}" aria-label="Supprimer cette série">✕</button></span></div>`).join('')}</details></div>`;
-  h += `<h2 style="margin-top:1.2em">Réviser</h2>${SET.code ? setCard(SET.code, true) : ''}${SET['code-pan'] ? setCard(SET['code-pan'], true) : ''}`;
+  h += `<h2 style="margin-top:1.2em">Réviser</h2>${['code-exam', 'code-pan', 'code'].filter(id => SET[id]).map(id => setCard(SET[id], true)).join('')}`;
   app().innerHTML = h; bindFiles(app());
   $$('[data-src]').forEach(b => b.onclick = () => { codeSrc = b.dataset.src; $$('[data-src]').forEach(x => x.classList.toggle('on', x === b)); });
   $('#csave').onclick = () => {
@@ -952,7 +971,7 @@ function aggregates(days) {
   (C.plan || []).forEach(d => { if (!d.pause && d.blocs.length && d.blocs.every((b, i) => S.plan[`${d.date}|${i}`])) a.fullDays++; });
   const se = codeSeries(); a.code = se.length; a.best35 = se.some(codeOk);
   let run = 0; se.forEach(x => { run = codeOk(x) ? run + 1 : 0; a.run35 = Math.max(a.run35, run); });
-  a.themes = codeCfg().themes.filter(id => bestOf('code', id) != null).length;
+  a.themes = codeCfg().themes.filter(id => bestOf(codeCfg().set || 'code', id) != null).length;
   return a;
 }
 const BADGES = [

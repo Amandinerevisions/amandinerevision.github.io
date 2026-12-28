@@ -1,6 +1,6 @@
 /* Mes révisions : fonctionne hors connexion.
    L'appli est gardée en cache ; content.json est d'abord demandé au réseau (nouveaux quiz), sinon pris dans le cache. */
-const VERSION = 'v10-2026-12-28';
+const VERSION = 'v11-2026-12-28';
 const CACHE = 'mes-revisions-' + VERSION;
 const SHELL = [
   './', 'index.html', 'app.css', 'app.js', 'content.json', 'manifest.webmanifest',
