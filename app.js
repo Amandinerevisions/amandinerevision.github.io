@@ -906,7 +906,7 @@ const GAIN = { plan: 3, quiz: 2, cartes: 2, phrases: 2, redac: 2, fiche: 1, feui
 const MAX_JOUR = 40, BONUS_JOUR = 2, BONUS_SUITE = 5;
 const PALIERS_DEF = [[50, 'Choisir le repas ou le dessert du week-end'], [120, 'Une séance de cinéma'],
   [200, 'Une activité ensemble, au choix (jeu, pâtisserie, balade…)'], [300, 'Une sortie (bowling, patinoire, escape game…)'],
-  [420, '20 € à dépenser comme tu veux'], [600, 'Une grande récompense, à décider ensemble']];
+  [420, '20 € à dépenser comme tu veux'], [600, 'Une sortie shopping avec 50 €']];
 const NIVEAUX = ['Départ', 'En route', 'Bien lancée', 'Régulière', 'Solide', 'Experte', 'Championne', 'Légende'];
 const BRAVO = ['Bravo, tu t’y es mise !', 'Super effort !', 'Chaque séance compte.', 'Continue comme ça !', 'Bien joué, pas à pas.', 'Tu progresses !', 'Ton travail paie.'];
 const nowISO = () => today() + new Date().toISOString().slice(10);
