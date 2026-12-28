@@ -25,7 +25,7 @@ const MAT = {
   hg: ['Histoire-géo', '#8d5524'], geo: ['Géographie', '#5c7f2a'], ses: ['SES', '#2e7d32'], es: ['Espagnol', '#c2185b'],
   en: ['Anglais', '#1565c0'], svt: ['SVT', '#558b2f'], snt: ['SNT', '#00838f'], pc: ['Physique-chimie', '#3949ab'],
   maths: ['Maths', '#c62828'], fr: ['Français', '#283593'], lang: ['Langues', '#6d7b1a'], rappel: ['Rappel', '#6a1b9a'],
-  prep: ['Préparer', '#546e7a']
+  prep: ['Préparer', '#546e7a'], code: ['Code de la route', '#d9480f']
 };
 const matName = m => (MAT[m] || [m])[0];
 const matColor = m => (MAT[m] || [0, '#777'])[1];
@@ -37,7 +37,7 @@ const sayBtn = (text, lang = 'fr-FR', label = 'Écouter') =>
 
 /* ------------------------------------------------------------------ données de l'appareil */
 const KEY = 'mes-revisions-v1';
-const blank = () => ({ v: 1, reglages: { prenom: '', mail: '', taille: 1, theme: 'clair', themeChoisi: false }, quiz: {}, cartes: {}, nouv: {}, log: [], plan: {}, redac: {}, fb: {}, envoi: null, vu: null });
+const blank = () => ({ v: 1, reglages: { prenom: '', mail: '', taille: 1, theme: 'clair', themeChoisi: false }, quiz: {}, cartes: {}, nouv: {}, log: [], plan: {}, redac: {}, fb: {}, envoi: null, vu: null, code: { series: [] }, recomp: null, codeJour: null });
 let S;
 function load() {
   try {
@@ -47,7 +47,11 @@ function load() {
   return blank();
 }
 function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Impossible d’enregistrer sur cet appareil.'); } }
-function logIt(entry) { S.log.push(Object.assign({ at: new Date().toISOString(), d: today() }, entry)); if (S.log.length > 3000) S.log = S.log.slice(-3000); save(); }
+function logIt(entry) {
+  const before = S.recomp ? starsTotal() : null;
+  S.log.push(Object.assign({ at: new Date().toISOString(), d: today() }, entry)); if (S.log.length > 3000) S.log = S.log.slice(-3000); save();
+  if (before != null) { const after = rewardsCheck(); if (after > before) starGain(after - before); }
+}
 
 /* ------------------------------------------------------------------ contenu */
 let C = null; const SET = {};
@@ -67,7 +71,7 @@ if ('speechSynthesis' in window) { loadVoices(); speechSynthesis.onvoiceschanged
 function speak(text, lang = 'fr-FR') {
   if (!('speechSynthesis' in window)) { toast('La lecture à voix haute n’est pas disponible ici.'); return; }
   speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(plain(text).replace(/…/g, '...'));
+  const u = new SpeechSynthesisUtterance(plain(String(text).replace(/<svg[\s\S]*?<\/svg>/g, ' ')).replace(/…/g, '...'));
   u.lang = lang; u.rate = 0.92;
   const v = voices.find(v => v.lang === lang) || voices.find(v => v.lang && v.lang.startsWith(lang.slice(0, 2)));
   if (v) u.voice = v;
@@ -87,7 +91,7 @@ const INTERVALLES = [0, 1, 3, 7, 14, 30];  // jours avant de revoir une carte, s
 const NOUVELLES_PAR_JOUR = 10, MAX_SEANCE = 20;
 function deckCards(set) {
   const out = [];
-  (set.cards || []).forEach(([f, b]) => out.push({ id: `c:${set.id}:${hash(f)}`, set: set.id, f, b, lang: set.lang || 'fr-FR' }));
+  (set.cards || []).forEach(([f, b, x]) => out.push({ id: `c:${set.id}:${hash(f)}`, set: set.id, f, b, x, lang: set.lang || 'fr-FR' }));
   set.quiz.forEach(z => {
     const cours = z.id.startsWith('q1') || set.mat === 'maths';
     z.q.forEach(q => {
@@ -108,12 +112,15 @@ function cardStats(cards) {
   cards.forEach(c => { const st = S.cartes[c.id]; if (!st) nouv++; else { if (st.due <= t) due++; if (st.b >= 3) sues++; } });
   return { due, nouv, sues, total: cards.length };
 }
-function newLeftToday() { return Math.max(0, NOUVELLES_PAR_JOUR - (S.nouv[today()] || 0)); }
+const NOUV_CODE = 8;   // les cartes du code ont leur propre quota de nouvelles cartes
+const isCodeCard = c => (SET[c.set] || {}).mat === 'code';
+function newLeftToday(code) { return Math.max(0, (code ? NOUV_CODE : NOUVELLES_PAR_JOUR) - (S.nouv[code ? today() + '|code' : today()] || 0)); }
 function buildSession(cards) {
   const t = today();
   const due = cards.filter(c => S.cartes[c.id] && S.cartes[c.id].due <= t).sort((a, b) => S.cartes[a.id].due.localeCompare(S.cartes[b.id].due));
-  const fresh = cards.filter(c => !S.cartes[c.id]).slice(0, newLeftToday());
-  return due.concat(fresh).slice(0, MAX_SEANCE);
+  const fresh = cards.filter(c => !S.cartes[c.id] && !isCodeCard(c)).slice(0, newLeftToday(false));
+  const freshCode = cards.filter(c => !S.cartes[c.id] && isCodeCard(c)).slice(0, newLeftToday(true));
+  return due.concat(fresh, freshCode).slice(0, MAX_SEANCE);
 }
 function enrolError(cardId) {  // une question ratée devient une carte à revoir aujourd'hui
   const st = S.cartes[cardId];
@@ -122,7 +129,7 @@ function enrolError(cardId) {  // une question ratée devient une carte à revoi
 }
 function rateCard(card, knew) {
   const t = today(); let st = S.cartes[card.id];
-  if (!st) { st = S.cartes[card.id] = { b: 0, due: t, n: 0, ok: 0, ko: 0 }; S.nouv[t] = (S.nouv[t] || 0) + 1; }
+  if (!st) { st = S.cartes[card.id] = { b: 0, due: t, n: 0, ok: 0, ko: 0 }; const k = isCodeCard(card) ? t + '|code' : t; S.nouv[k] = (S.nouv[k] || 0) + 1; }
   st.n++; st.last = t;
   if (knew) {
     st.ok++; st.b = Math.min(5, st.b + 1);
@@ -164,6 +171,7 @@ function tWakeOff() { try { tWake && tWake.release(); } catch (e) { } tWake = nu
 function tCheck() {   // passe de la séance à la pause, puis de la pause à l'arrêt
   const x = T(); if (!x.run || Date.now() < x.end) return false;
   if (x.mode === 'travail') {
+    logIt({ k: 'pomo', min: workMin() });
     const pauseEnd = x.end + PAUSE_MIN * 60000;
     if (Date.now() < pauseEnd) {
       Object.assign(x, { mode: 'pause', run: true, end: pauseEnd, total: PAUSE_MIN * 60 });
@@ -259,6 +267,7 @@ function render() {
   const parts = (location.hash.replace(/^#\/?/, '') || '').split('/').map(decodeURIComponent);
   const [p, a, b] = parts;
   try { speechSynthesis.cancel(); } catch (e) { }
+  updateStarsTop();
   if (!p) { setTab('home'); return viewHome(); }
   if (p === 'quiz' && a && b) { setTab('quiz'); return viewQuiz(a, b); }
   if (p === 'quiz') { setTab('quiz'); return viewSets(); }
@@ -273,6 +282,8 @@ function render() {
   if (p === 'resultats') { setTab('resultats'); return viewResults(); }
   if (p === 'reglages') { setTab(''); return viewSettings(); }
   if (p === 'minuteur') { setTab('home'); return viewTimer(); }
+  if (p === 'code') { setTab('quiz'); return viewCode(); }
+  if (p === 'etoiles') { setTab(''); return viewStars(); }
   go('#/');
 }
 function actionLink(a) {
@@ -280,6 +291,7 @@ function actionLink(a) {
   if (a.k === 'quiz') return `<a class="btn light" href="#/quiz/${a.set}/${a.quiz}">Ouvrir le quiz</a>`;
   if (a.k === 'cartes') return `<a class="btn light" href="#/cartes/${a.set}">Mes cartes</a>`;
   if (a.k === 'redac') return `<a class="btn light" href="#/redac/${a.set}">Rédiger pas à pas</a>`;
+  if (a.k === 'code') return `<a class="btn light" href="#/code">Mes séries de code</a>`;
   if (a.k === 'fiche') return `<a class="btn light" href="#/fiche/${a.set}">Ma fiche</a><a class="btn light" href="#/fiche/${a.set}/feuille">Feuille blanche</a>`;
   return '';
 }
@@ -305,7 +317,6 @@ function bindPlanChecks(root) {
     const k = cb.dataset.plan;
     if (cb.checked) { S.plan[k] = new Date().toISOString(); logIt({ k: 'plan', key: k }); } else { delete S.plan[k]; save(); }
     cb.closest('.bloc').classList.toggle('done', cb.checked);
-    if (cb.checked) toast('Bravo, c’est coché !');
   }));
 }
 let installEvt = null;
@@ -319,6 +330,7 @@ function viewHome() {
   let h = `<div class="hello"><h1>Bonjour${prenom} !</h1><div class="muted">${esc(fdate(t))}</div></div>`;
   if (C.version !== S.vu) h += `<div class="banner spread"><span><b>Nouveau :</b> du contenu a été ajouté (${esc(C.maj)}).</span><a class="btn" href="#/quiz" data-seen>Voir</a></div>`;
   if (installEvt && !standalone()) h += `<div class="banner spread"><span>Installe l’appli pour l’ouvrir d’un seul geste.</span><button class="btn" id="install">Installer</button></div>`;
+  h += starsCard();
   if (ev) {
     const n = daysBetween(t, ev.date);
     h += `<div class="card"><div class="countdown"><div class="days"><b>${n}</b>${n > 1 ? 'jours' : 'jour'}</div>
@@ -326,14 +338,16 @@ function viewHome() {
       <div class="muted">${esc(fdate(ev.date))}${ev.h ? ', ' + esc(ev.h) : ''}</div></div></div>
       ${ev.set ? `<div class="tools"><a class="btn" href="#/fiche/${ev.set}">Ma fiche</a><a class="btn ghost" href="#/serie/${ev.set}">Quiz et activités</a></div>` : ''}</div>`;
   }
+  const cb = codeBloc(t);
   h += `<div class="card"><h2>Aujourd’hui</h2>`;
-  if (!day) h += `<p class="muted">Rien de prévu dans le planning aujourd’hui.</p>`;
+  if (!day) h += cb ? blocHTML({ date: t }, cb, 'code') : `<p class="muted">Rien de prévu dans le planning aujourd’hui.</p>`;
   else if (day.pause || !day.blocs.length) h += `<p><b>Pause !</b> ${esc(day.note || 'Profite de ta journée.')}</p><p class="muted small">Si tu en as envie : quelques cartes mémoire, pas plus.</p>`;
   else {
     if (day.deco) h += `<div class="pouce"><b>D’abord une pause en rentrant : ${esc(day.deco)}.</b> Goûter, bouger, souffler. Ensuite on s’y met.</div>`;
     if (day.code) h += `<p class="muted small">Code de la route : ${esc(day.code)}</p>`;
     if (day.ev) h += `<p><b>${esc(day.ev)}</b></p>`;
     h += day.blocs.map((b, i) => blocHTML(day, b, i)).join('');
+    if (cb) h += blocHTML(day, cb, 'code');
     if (day.note) h += `<p class="muted small">${esc(day.note)}</p>`;
   }
   h += `</div>`;
@@ -341,6 +355,7 @@ function viewHome() {
       <div class="muted">${st.due ? plural(st.due, 'carte') + ' à revoir' : 'Aucune carte à revoir'}${newLeftToday() && st.nouv ? ` · ${Math.min(newLeftToday(), st.nouv)} nouvelles` : ''}</div></div>
       <a class="btn${sessionN ? '' : ' ghost'}" href="#/cartes/jour">${sessionN ? 'Commencer' : 'Voir'}</a></div></div>`;
   h += timerBox(false);
+  h += codeHomeCard();
   const sk = streak();
   if (sk > 1) h += `<p class="muted" style="text-align:center">🔥 ${sk} jours de suite. Continue comme ça !</p>`;
   app().innerHTML = h;
@@ -381,10 +396,13 @@ function bindFiles(root) {
 }
 function viewSets() {
   if (C.version !== S.vu) { S.vu = C.version; save(); }
-  const up = C.sets.filter(upcoming).sort((a, b) => a.date.localeCompare(b.date));
-  const past = C.sets.filter(s => !upcoming(s));
+  const up = C.sets.filter(s => upcoming(s) && s.mat !== 'code').sort((a, b) => a.date.localeCompare(b.date));
+  const past = C.sets.filter(s => !upcoming(s) && s.mat !== 'code');
   const byMat = {}; past.forEach(s => (byMat[s.mat] = byMat[s.mat] || []).push(s));
   let h = `<h1>Mes quiz</h1>`;
+  if (SET.code) h += `<div class="card set" style="--m:${matColor('code')}"><div class="spread"><div>${chip('code')}</div><span class="muted small">${esc(SET.code.quand || '')}</span></div>
+    <h3 style="margin:.4em 0"><a href="#/code" style="color:inherit;text-decoration:none">Code de la route</a></h3><div class="muted small">Les 10 thèmes de l’examen, les panneaux, mes séries.</div>
+    <div class="tools"><a class="btn" href="#/code">Ouvrir</a></div></div>`;
   h += up.length ? `<h2>Pour mes prochaines évaluations</h2>` + up.map(s => setCard(s, true)).join('') : `<p class="muted">Pas d’évaluation à venir pour l’instant.</p>`;
   h += `<h2 style="margin-top:1.2em">Pour réviser plus tard</h2><p class="muted small">Les évaluations déjà passées : utile avant un bilan ou un contrôle de fin de trimestre.</p>`;
   h += Object.keys(byMat).sort((a, b) => matName(a).localeCompare(matName(b))).map(m =>
@@ -393,7 +411,7 @@ function viewSets() {
 }
 function viewSet(id) {
   const s = SET[id]; if (!s) return go('#/quiz');
-  app().innerHTML = `<a class="back" href="#/quiz">← Mes quiz</a>${setCard(s, true)}
+  app().innerHTML = `${s.mat === 'code' ? '<a class="back" href="#/code">← Code de la route</a>' : '<a class="back" href="#/quiz">← Mes quiz</a>'}${setCard(s, true)}
     ${s.quiz.map(z => z.d ? `<div class="card soft small"><b>${esc(z.t)} :</b> ${esc(z.d)}</div>` : '').join('')}`;
   bindFiles(app());
 }
@@ -449,7 +467,7 @@ function quizEnd() {
       ${wrong.length ? `<p>Tes ${plural(wrong.length, 'erreur')} ${wrong.length > 1 ? 'sont' : 'est'} dans tes cartes : tu les reverras demain.</p>` : '<p>Aucune erreur, bravo !</p>'}
       <div class="tools" style="justify-content:center">${wrong.length ? '<button class="btn" id="redo">Refaire mes erreurs</button>' : ''}
       <button class="btn ghost" id="again">Tout refaire</button><a class="btn ghost" href="#/serie/${s.id}">Retour</a></div></div>
-    ${wrong.length ? `<div class="card"><h3>À retenir</h3><ol class="endlist">${wrong.map(i => { const q = z.q[i]; return `<li><div>${q.q}</div><div><b>${q.o[0]}</b></div>${q.x ? `<div class="muted small">${q.x}</div>` : ''}</li>`; }).join('')}</ol></div>` : ''}`;
+    ${wrong.length ? `<div class="card"><h3>À retenir</h3><ol class="endlist">${wrong.map(i => { const q = z.q[i]; return `<li>${q.doc && q.doc.includes('class="sign"') ? q.doc : ''}<div>${q.q}</div><div><b>${q.o[0]}</b></div>${q.x ? `<div class="muted small">${q.x}</div>` : ''}</li>`; }).join('')}</ol></div>` : ''}`;
   const redo = $('#redo'); if (redo) redo.onclick = () => { viewQuiz(s.id, z.id, shuffle(wrong)); window.scrollTo(0, 0); };
   $('#again').onclick = () => { viewQuiz(s.id, z.id); window.scrollTo(0, 0); };
 }
@@ -649,12 +667,14 @@ function bindMic(ta, lang) {
 /* ------------------------------------------------------------------ fiches de révision */
 function viewFiches() {
   const up = C.sets.filter(s => s.fiche && upcoming(s)).sort((a, b) => a.date.localeCompare(b.date));
-  const past = C.sets.filter(s => s.fiche && !upcoming(s));
+  const past = C.sets.filter(s => s.fiche && !upcoming(s) && s.mat !== 'code');
   const byMat = {}; past.forEach(s => (byMat[s.mat] = byMat[s.mat] || []).push(s));
   const item = s => `<a class="qrow" href="#/fiche/${s.id}" style="text-decoration:none;color:inherit">
       <div>${chip(s.mat)}<div class="qt">${esc(s.t)}</div><div class="muted small">${esc(s.fiche.t)}</div></div><span class="btn light">Ouvrir</span></a>`;
   let h = `<h1>Mes fiches de révision</h1>`;
   h += up.length ? `<h2>Pour mes prochaines évaluations</h2><div class="card">${up.map(item).join('')}</div>` : '';
+  const codeF = C.sets.filter(s => s.fiche && s.mat === 'code');
+  if (codeF.length) h += `<h2 style="margin-top:1.2em">Code de la route</h2><div class="card">${codeF.map(item).join('')}</div>`;
   h += `<h2 style="margin-top:1.2em">Pour réviser plus tard</h2>` + Object.keys(byMat).sort((a, b) => matName(a).localeCompare(matName(b))).map(m =>
     `<details class="fold card"><summary><span>${chip(m)} <span class="muted small">${plural(byMat[m].length, 'fiche')}</span></span></summary>${byMat[m].map(item).join('')}</details>`).join('');
   h += `<div class="card soft small"><b>Comment réviser avec une fiche ?</b><br>1. Lis la fiche une fois, en écoutant si tu veux. 2. Ferme-la et fais la <b>feuille blanche</b> : écris tout ce dont tu te souviens. 3. Compare avec la fiche et complète ce qui manquait. 4. Termine par le quiz ou les cartes.</div>`;
@@ -709,7 +729,7 @@ function viewPlanning() {
       <div class="spread"><h3 style="margin:0">${d.date === t ? 'Aujourd’hui · ' : ''}${esc(fdate(d.date))}</h3>${d.blocs.length && !d.pause ? `<span class="muted small">${d.blocs.filter((b, i) => S.plan[`${d.date}|${i}`]).length}/${d.blocs.length} fait</span>` : ''}</div>
       ${d.ev ? `<p><b>📌 ${esc(d.ev)}</b></p>` : ''}
       ${d.pause ? `<p class="muted">Pause. ${esc(d.note)}</p>` : `${d.deco || d.code ? `<div class="info">${d.deco ? `<span class="chip" style="--m:#e08a00">Pause en rentrant : ${esc(d.deco)}</span>` : ''}${d.code ? `<span class="chip grey">Code : ${esc(d.code)}</span>` : ''}</div>` : ''}
-        ${d.blocs.map((b, i) => blocHTML(d, b, i)).join('')}${d.note ? `<p class="muted small">${esc(d.note)}</p>` : ''}`}</div>`;
+        ${d.blocs.map((b, i) => blocHTML(d, b, i)).join('')}${codeBloc(d.date) ? blocHTML(d, codeBloc(d.date), 'code') : ''}${d.note ? `<p class="muted small">${esc(d.note)}</p>` : ''}`}</div>`;
   h += days.length ? days.map(dayHTML).join('') : '<p class="muted">Le planning est terminé. Un nouveau planning arrivera avec les prochaines évaluations.</p>';
   if (past.length) h += `<details class="fold"><summary>Jours passés (${past.length})</summary>${past.slice().reverse().map(dayHTML).join('')}</details>`;
   app().innerHTML = h; bindPlanChecks(app());
@@ -719,13 +739,15 @@ function viewPlanning() {
 function periodLogs(per) { return S.log.filter(per.fn); }
 function summary(per) {
   const L = periodLogs(per);
-  const quiz = L.filter(l => l.k === 'quiz'), cartes = L.filter(l => l.k === 'cartes'), plan = L.filter(l => l.k === 'plan');
+  const quiz = L.filter(l => l.k === 'quiz'), cartes = L.filter(l => l.k === 'cartes');
+  const seenP = new Set(), plan = L.filter(l => l.k === 'plan' && S.plan[l.key] && !seenP.has(l.key) && seenP.add(l.key));
   const phr = L.filter(l => l.k === 'phrases'), red = L.filter(l => l.k === 'redac');
-  const min = L.reduce((a, l) => a + (l.min || 0), 0);
+  const min = L.reduce((a, l) => a + (l.k !== 'pomo' && l.min || 0), 0), pomo = L.filter(l => l.k === 'pomo').length;
+  const code = L.filter(l => l.k === 'code');
   const cards = cartes.reduce((a, l) => a + (l.n || 0), 0), cardsOk = cartes.reduce((a, l) => a + (l.ok || 0), 0);
   const days = new Set(L.map(l => l.d)).size;
   const tags = {}; quiz.forEach(l => (l.tags || []).forEach(t => { tags[t] = (tags[t] || 0) + 1; }));
-  return { L, quiz, cartes, plan, phr, red, min, cards, cardsOk, days, tags: Object.entries(tags).sort((a, b) => b[1] - a[1]).slice(0, 4) };
+  return { L, quiz, cartes, plan, phr, red, min, pomo, code, cards, cardsOk, days, tags: Object.entries(tags).sort((a, b) => b[1] - a[1]).slice(0, 4) };
 }
 const hm = m => m >= 60 ? `${Math.floor(m / 60)} h ${pad(m % 60)}` : `${m} min`;
 function reportText(per) {
@@ -737,7 +759,10 @@ function reportText(per) {
   lines.push('', `Cartes mémoire : ${r.cards} revues, ${r.cardsOk} sues`);
   lines.push(`Phrases à remettre dans l’ordre : ${r.phr.length} série(s)`, `Rédaction pas à pas : ${r.red.length} partie(s) rédigée(s)`);
   lines.push(`Fiches de révision ouvertes : ${r.L.filter(l => l.k === 'fiche').length} · Feuilles blanches : ${r.L.filter(l => l.k === 'feuille').length}`);
-  lines.push(`Planning : ${r.plan.length} séance(s) cochée(s)`);
+  lines.push(`Planning : ${r.plan.length} séance(s) cochée(s)`, `Minuteur : ${r.pomo} séance(s) de travail terminée(s)`);
+  if (r.code.length) lines.push('', `Code de la route : ${r.code.length} série(s) notée(s) (objectif ${(C.code || {}).objectif || 35}/40)`,
+    ...r.code.map(l => `- ${l.s}/${l.n} le ${fdate(l.dd || l.d, { day: 'numeric', month: 'long' })}${l.src ? ' (' + (CODE_SRC[l.src] || l.src) + ')' : ''}`));
+  lines.push('', ...rewardsLines(from));
   if (r.tags.length) lines.push('', 'Points à retravailler : ' + r.tags.map(([t, n]) => `${t} (${n})`).join(', '));
   lines.push('', 'Envoyé depuis l’appli Mes révisions');
   return lines.join('\n');
@@ -758,7 +783,9 @@ function viewResults() {
       <div class="stat"><b>${r.quiz.length}</b>quiz faits${r.quiz.length ? ` · ${pct(r.quiz.reduce((a, l) => a + l.s, 0), r.quiz.reduce((a, l) => a + l.t, 0))} % de bonnes réponses` : ''}</div>
       <div class="stat"><b>${r.cards}</b>cartes revues · ${r.cardsOk} sues</div>
       <div class="stat"><b>${r.plan.length}</b>séances du planning cochées</div>
-      <div class="stat"><b>${hm(r.min)}</b>de travail sur ${plural(r.days, 'jour')}</div></div>
+      <div class="stat"><b>${hm(r.min)}</b>de travail sur ${plural(r.days, 'jour')}</div>
+      <div class="stat"><b>★ ${starsTotal(starsByDay(), since.from)}</b>étoiles gagnées</div>
+      <div class="stat"><b>${r.pomo}</b>séances de minuteur terminées</div></div>
     <div class="card" style="margin-top:14px"><h2>Envoyer mes résultats à maman</h2>
       ${mail ? `<p class="muted small">À : ${esc(mail)}</p>` : `<div class="pouce"><b>Adresse de maman :</b> ajoute-la d’abord dans les <a href="#/reglages">réglages</a>.</div>`}
       <div class="tools">${mail ? `<a class="btn" id="sendmail" href="mailto:${encodeURIComponent(mail)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}">Envoyer par mail</a>
@@ -774,7 +801,8 @@ function viewResults() {
     const s = SET[l.set || l.deck];
     const what = l.k === 'quiz' ? `Quiz ${getQuiz(l.set, l.quiz)?.t || ''} : ${l.s}/${l.t}` : l.k === 'cartes' ? `Cartes : ${l.ok}/${l.n} sues` : l.k === 'plan' ? 'Séance du planning cochée'
       : l.k === 'phrases' ? 'Phrases remises dans l’ordre' : l.k === 'redac' ? `Rédaction, partie ${(l.part || 0) + 1}` : l.k === 'fichier' ? `Fichier ouvert : ${l.f}`
-      : l.k === 'fiche' ? 'Fiche de révision lue' : l.k === 'feuille' ? 'Feuille blanche faite' : l.k;
+      : l.k === 'fiche' ? 'Fiche de révision lue' : l.k === 'feuille' ? 'Feuille blanche faite' : l.k === 'code' ? `Série de code : ${l.s}/${l.n}`
+      : l.k === 'pomo' ? `Séance de minuteur (${l.min} min)` : l.k;
     return `<div class="qrow"><span>${s ? chip(s.mat) + ' ' : ''}${esc(what)}</span><span class="muted small">${esc(fdate(l.d, { day: 'numeric', month: 'short' }))}</span></div>`;
   }).join('') || '<p class="muted">Rien pour cette période.</p>'}</div>`;
   app().innerHTML = h;
@@ -783,6 +811,282 @@ function viewResults() {
   ['#sendmail', '#sendgmail'].forEach(id => { const a = $(id); if (a) a.addEventListener('click', mark); });
   const sh = $('#share'); if (sh) sh.onclick = async () => { try { await navigator.share({ title: subject, text: body }); mark(); } catch (e) { } };
   $('#copy').onclick = async () => { try { await navigator.clipboard.writeText(body); toast('Message copié. Colle-le dans un mail à maman.'); mark(); } catch (e) { toast('Copie impossible ici.'); } };
+}
+
+/* ------------------------------------------------------------------ code de la route */
+const CODE_SRC = { appli: 'appli ou site', salle: 'en salle', blanc: 'examen blanc' };
+const CODE_SEANCE_JOURS = [2, 3];   // mardi et mercredi : séances de code à l'auto-école (après la fin du planning)
+const codeCfg = () => C.code || { objectif: 35, sur: 40, themes: [] };
+function codeSeries() { return ((S.code && S.code.series) || []).slice().sort((a, b) => a.d.localeCompare(b.d) || a.id - b.id); }
+const codeOk = x => x.s / x.n >= codeCfg().objectif / codeCfg().sur;
+function codeSessionDay(date) { const d = planDay(date); if (d) return !!d.code; return CODE_SEANCE_JOURS.includes(toDate(date).getDay()); }
+function codeTheme(date) {   // le thème du jour : d'abord ceux jamais faits, puis le moins réussi
+  if (S.codeJour && S.codeJour.d === date) return S.codeJour.t;
+  const th = codeCfg().themes.filter(id => getQuiz('code', id));
+  if (!th.length) return null;
+  const sc = th.map(id => { const b = bestOf('code', id); return [id, b == null ? -1 : pct(b, getQuiz('code', id).q.length)]; });
+  const min = Math.min(...sc.map(x => x[1])), t = sc.find(x => x[1] === min)[0];
+  if (date === today()) { S.codeJour = { d: date, t }; save(); }
+  return t;
+}
+function codeBloc(date) {
+  if (!SET.code || (codeCfg().jusqu && date > codeCfg().jusqu)) return null;
+  const day = planDay(date); if (day && day.pause) return null;
+  if (codeSessionDay(date)) return { mat: 'code', t: 'Code : après ta séance', d: 'Note le score de ta série dans « Mes séries de code », puis 5 minutes de cartes des panneaux.', h: '5 min', a: { k: 'code' } };
+  const k = ((daysBetween('2026-12-28', date) % 3) + 3) % 3;
+  if (k === 0) {
+    const t = date === today() ? codeTheme(date) : null, z = t && getQuiz('code', t);
+    return { mat: 'code', t: 'Moment de code', d: z ? `Le quiz du thème « ${z.t} ». Lis bien chaque explication.` : 'Le quiz d’un thème du code (celui où tu as le plus de mal).', h: '10–15 min', a: z ? { k: 'quiz', set: 'code', quiz: t } : { k: 'code' } };
+  }
+  if (k === 1) return { mat: 'code', t: 'Moment de code', d: 'Tes cartes des panneaux (et des chiffres à connaître).', h: '10 min', a: { k: 'cartes', set: 'code-pan' } };
+  return { mat: 'code', t: 'Moment de code', d: 'Une série sur Codes Rousseau (appli ou site), puis note ton score ici.', h: '15 min', a: { k: 'code' } };
+}
+function codeHomeCard() {
+  if (!SET.code) return '';
+  const se = codeSeries(), last = se[se.length - 1], obj = codeCfg().objectif;
+  return `<div class="card set" style="--m:${matColor('code')}"><div class="spread"><div><h2 style="margin:0">Code de la route</h2>
+      <div class="muted">${last ? `Dernière série : <b>${last.s}/${last.n}</b>${codeOk(last) ? ' ✓' : ''} · objectif ${obj}/40` : `Objectif : ${obj}/40 aux séries`}</div></div>
+      <a class="btn light" href="#/code">Mes séries</a></div></div>`;
+}
+function codeChart(se) {
+  const pts = se.slice(-20); if (pts.length < 2) return '';
+  const obj = codeCfg().objectif, lo = Math.max(0, Math.min(20, ...pts.map(x => x.s)) - 2), hi = 40;
+  const W = 320, H = 170, L = 30, Rr = 10, T = 10, Bm = 22;
+  const X = i => L + (W - L - Rr) * (pts.length === 1 ? .5 : i / (pts.length - 1)), Y = v => T + (H - T - Bm) * (1 - (v - lo) / (hi - lo));
+  const grid = [lo, Math.round((lo + hi) / 2), hi].map(v => `<line x1="${L}" x2="${W - Rr}" y1="${Y(v)}" y2="${Y(v)}" class="cg"/><text x="${L - 6}" y="${Y(v) + 4}" class="ct" text-anchor="end">${v}</text>`).join('');
+  const line = pts.map((x, i) => `${X(i).toFixed(1)},${Y(x.s * 40 / x.n).toFixed(1)}`).join(' ');
+  return `<svg class="codechart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Courbe de mes ${pts.length} dernières séries">${grid}
+    <line x1="${L}" x2="${W - Rr}" y1="${Y(obj)}" y2="${Y(obj)}" class="cobj"/><text x="${W - Rr}" y="${Y(obj) - 5}" class="ct cobjt" text-anchor="end">objectif ${obj}</text>
+    <polyline points="${line}" class="cl"/>${pts.map((x, i) => `<circle cx="${X(i).toFixed(1)}" cy="${Y(x.s * 40 / x.n).toFixed(1)}" r="4.5" class="${codeOk(x) ? 'cok' : 'cko'}"/>`).join('')}
+    <text x="${L}" y="${H - 5}" class="ct">${esc(fdate(pts[0].d, { day: 'numeric', month: 'short' }))}</text><text x="${W - Rr}" y="${H - 5}" class="ct" text-anchor="end">${esc(fdate(pts[pts.length - 1].d, { day: 'numeric', month: 'short' }))}</text></svg>`;
+}
+let codeSrc = 'appli';
+function viewCode() {
+  if (!S.code) S.code = { series: [] };
+  const se = codeSeries(), obj = codeCfg().objectif, last = se[se.length - 1];
+  const best = se.length ? Math.max(...se.map(x => x.s)) : null, l5 = se.slice(-5);
+  const moy = l5.length ? Math.round(10 * l5.reduce((a, x) => a + x.s, 0) / l5.length) / 10 : null;
+  let suite = 0; for (let i = se.length - 1; i >= 0 && codeOk(se[i]); i--) suite++;
+  let h = `<h1>Code de la route</h1>
+    <div class="grid2"><div class="stat"><b>${last ? last.s + '/' + last.n : '–'}</b>dernière série</div><div class="stat"><b>${best ?? '–'}</b>meilleur score</div>
+      <div class="stat"><b>${moy == null ? '–' : moy.toLocaleString('fr-FR')}</b>moyenne des 5 dernières</div><div class="stat"><b>${suite}</b>${suite > 1 ? 'séries réussies de suite' : 'série réussie de suite'}</div></div>
+    <div class="card" style="margin-top:14px"><h2>Noter une série</h2>
+      <div class="row"><label class="field" style="margin:0"><span>Bonnes réponses</span><input type="number" id="cs" min="0" max="40" step="1" inputmode="numeric" class="num"></label><b style="font-size:1.3rem;margin-top:24px">/ 40</b></div>
+      <label class="field" style="margin-top:12px"><span>Date</span><input type="date" id="cdate" value="${today()}" max="${today()}" class="num"></label>
+      <div class="field"><span>Où ?</span><div class="seg">${Object.entries(CODE_SRC).map(([k, l]) => `<button data-src="${k}" class="${codeSrc === k ? 'on' : ''}">${l[0].toUpperCase() + l.slice(1)}</button>`).join('')}</div></div>
+      <button class="btn wide" id="csave">Enregistrer</button>
+      <p class="muted small">Objectif : ${obj} bonnes réponses sur 40, comme à l’examen. Une série notée = 2 étoiles.</p></div>`;
+  if (se.length) h += `<div class="card"><h2>Mes progrès</h2>${codeChart(se) || '<p class="muted small">La courbe apparaît dès la 2e série.</p>'}
+      ${suite >= 5 ? '<div class="pouce"><b>Bravo !</b> 5 séries réussies de suite : tu es sans doute prête. Parles-en à ton auto-école.</div>' : ''}
+      <details class="fold"${se.length <= 6 ? ' open' : ''}><summary>Mes séries (${se.length})</summary>${se.slice().reverse().map(x => `<div class="qrow"><span>${esc(fdate(x.d, { day: 'numeric', month: 'long' }))} <span class="muted small">${esc(CODE_SRC[x.src] || '')}</span></span>
+        <span class="row"><span class="score ${codeOk(x) ? 'g' : x.s >= 30 ? 'm' : 'b'}">${x.s}/${x.n}</span><button class="btn ghost small" data-cdel="${x.id}" aria-label="Supprimer cette série">✕</button></span></div>`).join('')}</details></div>`;
+  h += `<h2 style="margin-top:1.2em">Réviser</h2>${SET.code ? setCard(SET.code, true) : ''}${SET['code-pan'] ? setCard(SET['code-pan'], true) : ''}`;
+  app().innerHTML = h; bindFiles(app());
+  $$('[data-src]').forEach(b => b.onclick = () => { codeSrc = b.dataset.src; $$('[data-src]').forEach(x => x.classList.toggle('on', x === b)); });
+  $('#csave').onclick = () => {
+    const v = $('#cs').value.trim(), n = Number(v), d = $('#cdate').value || today();
+    if (v === '' || !Number.isInteger(n) || n < 0 || n > 40) { toast('Écris un nombre entre 0 et 40.'); $('#cs').focus(); return; }
+    if (d > today()) { toast('La date ne peut pas être dans le futur.'); return; }
+    const x = { id: Date.now(), d, s: n, n: 40, src: codeSrc };
+    S.code.series.push(x); save();
+    logIt({ k: 'code', id: x.id, s: n, n: 40, src: codeSrc, dd: d });
+    if (codeOk(x)) setTimeout(() => toast(`${n}/40 : objectif atteint, bravo ! 🎉`, 3500), 2700);
+    render();
+  };
+  $$('[data-cdel]').forEach(b => b.onclick = () => {
+    if (!confirm('Supprimer cette série ?')) return;
+    const id = +b.dataset.cdel;
+    S.code.series = S.code.series.filter(x => x.id !== id); S.log = S.log.filter(l => !(l.k === 'code' && l.id === id)); save(); render();
+  });
+}
+
+/* ------------------------------------------------------------------ récompenses : étoiles, niveaux, badges, paliers
+   Les étoiles récompensent l'effort et la régularité. Elles sont recalculées à partir du journal : on ne les perd jamais. */
+const GAIN = { plan: 3, quiz: 2, cartes: 2, phrases: 2, redac: 2, fiche: 1, feuille: 3, code: 2, pomo: 2 };
+const MAX_JOUR = 40, BONUS_JOUR = 2, BONUS_SUITE = 5;
+const PALIERS_DEF = [[50, 'Choisir le repas ou le dessert du week-end'], [120, 'Une soirée film ou série de ton choix'],
+  [200, 'Une activité ensemble, au choix (jeu, pâtisserie, balade…)'], [300, 'Une sortie (cinéma, bowling, patinoire…)'],
+  [420, 'Un petit plaisir à acheter (livre, accessoire…)'], [600, 'Une grande récompense, à décider ensemble']];
+const NIVEAUX = ['Départ', 'En route', 'Bien lancée', 'Régulière', 'Solide', 'Experte', 'Championne', 'Légende'];
+const BRAVO = ['Bravo, tu t’y es mise !', 'Super effort !', 'Chaque séance compte.', 'Continue comme ça !', 'Bien joué, pas à pas.', 'Tu progresses !', 'Ton travail paie.'];
+const nowISO = () => today() + new Date().toISOString().slice(10);
+function R() { if (!S.recomp) S.recomp = { paliers: null, donnees: {}, modif: null, badges: {}, atteints: {}, intro: true }; return S.recomp; }
+function paliers() {
+  const p = (R().paliers || PALIERS_DEF).filter(x => x[0] > 0 && String(x[1] || '').trim()).slice().sort((a, b) => a[0] - b[0]);
+  return p.length ? p : PALIERS_DEF;
+}
+function palierList(total) {   // après le dernier palier : une récompense à choisir ensemble toutes les 150 étoiles
+  const p = paliers().map(([n, t]) => ({ n, t }));
+  let last = p[p.length - 1].n;
+  while (last <= total) { last += 150; p.push({ n: last, t: 'Une récompense à choisir ensemble', extra: true }); }
+  return p;
+}
+function starsByDay() {
+  const seen = new Set(), raw = {};
+  S.log.forEach(l => {
+    let n = 0;
+    if (l.k === 'plan') { if (seen.has(l.key) || !S.plan[l.key]) return; seen.add(l.key); n = GAIN.plan; }
+    else if (l.k === 'quiz') n = l.full ? 2 : 3;          // refaire ses erreurs : un effort de plus
+    else if (l.k === 'cartes') n = l.n >= 5 ? 2 : l.n > 0 ? 1 : 0;
+    else n = GAIN[l.k] || 0;
+    if (n) raw[l.d] = (raw[l.d] || 0) + n;
+  });
+  const out = {}; let run = 0, prev = null;
+  Object.keys(raw).sort().forEach(d => {
+    run = prev && addDays(prev, 1) === d ? run + 1 : 1; prev = d;
+    out[d] = { act: Math.min(MAX_JOUR, raw[d]), bonus: BONUS_JOUR + (run % 5 === 0 ? BONUS_SUITE : 0), run };
+  });
+  return out;
+}
+function starsTotal(days = starsByDay(), from) { return Object.entries(days).reduce((a, [d, x]) => a + (!from || d >= from ? x.act + x.bonus : 0), 0); }
+function niveau(t) { const i = Math.floor(t / 100); return { n: i + 1, nom: NIVEAUX[Math.min(i, NIVEAUX.length - 1)], pct: t % 100, reste: 100 - t % 100 }; }
+function aggregates(days) {
+  const a = { acts: 0, quiz: 0, redo: 0, cards: 0, feuille: 0, pomo: 0, code: 0, fullDays: 0, bestRun: 0, themes: 0, best35: false, run35: 0 };
+  S.log.forEach(l => {
+    if (GAIN[l.k]) a.acts++;
+    if (l.k === 'quiz') { a.quiz++; if (!l.full) a.redo++; }
+    if (l.k === 'cartes') a.cards += l.n || 0;
+    if (l.k === 'feuille') a.feuille++;
+    if (l.k === 'pomo') a.pomo++;
+  });
+  Object.values(days).forEach(x => { a.bestRun = Math.max(a.bestRun, x.run); });
+  (C.plan || []).forEach(d => { if (!d.pause && d.blocs.length && d.blocs.every((b, i) => S.plan[`${d.date}|${i}`])) a.fullDays++; });
+  const se = codeSeries(); a.code = se.length; a.best35 = se.some(codeOk);
+  let run = 0; se.forEach(x => { run = codeOk(x) ? run + 1 : 0; a.run35 = Math.max(a.run35, run); });
+  a.themes = codeCfg().themes.filter(id => bestOf('code', id) != null).length;
+  return a;
+}
+const BADGES = [
+  ['premier', '🌱', 'Premier pas', 'Ta première activité dans l’appli', a => a.acts >= 1],
+  ['jours3', '🔥', '3 jours de suite', 'Travailler 3 jours d’affilée', a => a.bestRun >= 3],
+  ['jours7', '🔥', 'Une semaine de suite', '7 jours d’affilée', a => a.bestRun >= 7],
+  ['jours14', '🏅', 'Deux semaines de suite', '14 jours d’affilée', a => a.bestRun >= 14],
+  ['pomo1', '⏱️', 'Concentrée', 'Une séance de minuteur jusqu’au bout', a => a.pomo >= 1],
+  ['pomo10', '🧘', 'Très concentrée', '10 séances de minuteur', a => a.pomo >= 10],
+  ['pomo30', '🏆', 'Pro du minuteur', '30 séances de minuteur', a => a.pomo >= 30],
+  ['journee', '✅', 'Journée complète', 'Toutes les séances d’une journée cochées', a => a.fullDays >= 1],
+  ['journee5', '🗓️', 'Planning au top', '5 journées complètes', a => a.fullDays >= 5],
+  ['erreurs', '🔁', 'Je corrige mes erreurs', 'Refaire ses erreurs 5 fois', a => a.redo >= 5],
+  ['quiz10', '❓', '10 quiz', '10 quiz terminés', a => a.quiz >= 10],
+  ['quiz50', '🎯', '50 quiz', '50 quiz terminés', a => a.quiz >= 50],
+  ['cartes50', '🃏', '50 cartes', '50 cartes revues', a => a.cards >= 50],
+  ['cartes300', '🧠', '300 cartes', '300 cartes revues', a => a.cards >= 300],
+  ['feuille', '📝', 'Feuille blanche', 'Une feuille blanche faite', a => a.feuille >= 1],
+  ['code1', '🚗', 'Première série de code', 'Noter une série dans l’appli', a => a.code >= 1],
+  ['code10', '🚦', '10 séries de code', '10 séries notées', a => a.code >= 10],
+  ['themes', '🛣️', 'Tous les thèmes', 'Les 10 quiz de thèmes du code faits', a => a.themes >= 10],
+  ['code35', '⭐', '35 sur 40', 'Une série de code réussie', a => a.best35],
+  ['code35x5', '🏁', 'Prête pour l’examen', '5 séries réussies de suite', a => a.run35 >= 5],
+];
+let celebQ = [];
+function rewardsCheck(silent) {
+  const r = R(), days = starsByDay(), total = starsTotal(days), a = aggregates(days), t = today();
+  const newB = BADGES.filter(b => b[4](a) && !r.badges[b[0]]);
+  const newP = palierList(total).filter(p => p.n <= total && !r.atteints[p.n]);
+  newB.forEach(b => { r.badges[b[0]] = t; }); newP.forEach(p => { r.atteints[p.n] = t; });
+  if (newB.length || newP.length) save();
+  if (!silent) { newP.forEach(p => celebQ.push({ k: 'palier', p })); newB.forEach(b => celebQ.push({ k: 'badge', b })); setTimeout(showCeleb, 400); }
+  updateStarsTop(total);
+  return total;
+}
+function updateStarsTop(total) {
+  const b = $('#stars-top b'); if (!b || !S || !C) return;
+  b.textContent = total ?? starsTotal();
+}
+function confetti(n = 60) {
+  try { if (matchMedia('(prefers-reduced-motion: reduce)').matches) return; } catch (e) { }
+  const box = document.createElement('div'); box.className = 'confetti'; box.setAttribute('aria-hidden', 'true');
+  const cols = ['#662e9b', '#e03131', '#f7c600', '#2f9e44', '#1f5aa6', '#d9480f'];
+  for (let i = 0; i < n; i++) {
+    const s = document.createElement('i');
+    s.style.left = (Math.random() * 100).toFixed(1) + '%'; s.style.background = cols[i % cols.length];
+    s.style.animationDelay = (Math.random() * .35).toFixed(2) + 's'; s.style.animationDuration = (1.3 + Math.random() * .9).toFixed(2) + 's';
+    s.style.setProperty('--dx', (Math.random() * 160 - 80).toFixed(0) + 'px'); s.style.setProperty('--r', (Math.random() * 720).toFixed(0) + 'deg');
+    box.append(s);
+  }
+  document.body.append(box); setTimeout(() => box.remove(), 2600);
+}
+function starGain(n) {
+  const t = $('#stars-top'); if (t) { t.classList.remove('pop'); void t.offsetWidth; t.classList.add('pop'); }
+  toast(`+${n} ★  ${BRAVO[Math.floor(Math.random() * BRAVO.length)]}`, 2600);
+  confetti(n >= 3 ? 70 : 35);
+}
+function showCeleb() {
+  if (window.__NOCELEB) { celebQ = []; return; }
+  if ($('.celeb') || !celebQ.length) return;
+  const c = celebQ.shift(), d = document.createElement('div');
+  d.className = 'celeb'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true');
+  d.innerHTML = c.k === 'badge'
+    ? `<div class="card"><div class="celeb-ico">${c.b[1]}</div><div class="muted">Nouveau badge !</div><h2>${esc(c.b[2])}</h2><p>${esc(c.b[3])}</p><button class="btn wide" data-celok>Super !</button></div>`
+    : `<div class="card"><div class="celeb-ico">🎁</div><div class="muted">Récompense débloquée : ${c.p.n} ★</div><h2>${esc(c.p.t)}</h2><p>Montre ce message à maman !</p>
+       <div class="tools" style="justify-content:center"><button class="btn" data-celok>Super !</button><a class="btn ghost" href="#/etoiles" data-celok>Mes récompenses</a></div></div>`;
+  document.body.append(d); confetti(90);
+  $$('[data-celok]', d).forEach(b => b.addEventListener('click', () => { d.remove(); setTimeout(showCeleb, 300); }));
+  $('[data-celok]', d).focus();
+}
+function nextPalier(total) {
+  const pl = palierList(total), next = pl.find(p => p.n > total), prev = pl.filter(p => p.n <= total).pop();
+  return { next, prevN: prev ? prev.n : 0, attente: pl.filter(p => p.n <= total && !R().donnees[p.n]) };
+}
+function starsCard() {
+  const r = R(), total = starsTotal(), lv = niveau(total), { next, prevN, attente } = nextPalier(total);
+  let h = '';
+  if (r.intro) h += `<div class="banner spread"><span><b>Nouveau :</b> tu gagnes des étoiles quand tu travailles, et des vraies récompenses ! ${total ? `Tu en as déjà ${total}.` : 'Coche ta première séance pour gagner tes premières étoiles.'}</span><a class="btn" href="#/etoiles">Voir</a></div>`;
+  h += `<a class="card starcard" href="#/etoiles"><div class="spread"><div><div class="bigstar sm">★ ${total}</div><div class="muted small">Niveau ${lv.n} · ${esc(lv.nom)}</div></div>
+    <div style="flex:1;min-width:150px">${attente.length ? `<div class="small"><b>🎁 Une récompense t’attend :</b> ${esc(attente[0].t)}</div>`
+      : next ? `<div class="small">Prochaine récompense : <b>${esc(next.t)}</b></div><div class="bar" style="margin-top:6px"><i style="width:${pct(total - prevN, next.n - prevN)}%"></i></div><div class="muted small">encore ${next.n - total} ★</div>` : ''}</div></div></a>`;
+  return h;
+}
+function viewStars() {
+  const r = R(), days = starsByDay(), total = starsTotal(days), lv = niveau(total), td = days[today()];
+  const pl = palierList(total), { next, prevN } = nextPalier(total);
+  if (r.intro) { r.intro = false; save(); }
+  let h = `<a class="back" href="#/">← Accueil</a><h1>Mes récompenses</h1>
+    <div class="card" style="text-align:center"><div class="bigstar">★ ${total}</div><div class="muted">étoiles gagnées${td ? ` · +${td.act + td.bonus} aujourd’hui` : ''}</div>
+      <h2 style="margin:.5em 0 .3em">Niveau ${lv.n} · ${esc(lv.nom)}</h2><div class="bar"><i style="width:${lv.pct}%"></i></div>
+      <div class="muted small" style="margin-top:4px">Encore ${lv.reste} ★ pour le niveau ${lv.n + 1}</div></div>`;
+  if (next) h += `<div class="card"><h2>Prochaine récompense</h2><p style="font-size:1.15rem"><b>${esc(next.t)}</b></p>
+      <div class="bar"><i style="width:${pct(total - prevN, next.n - prevN)}%"></i></div><div class="muted small" style="margin-top:4px">${total} / ${next.n} ★ · encore ${next.n - total}</div></div>`;
+  h += `<div class="card"><h2>Mes paliers</h2>${pl.filter(p => !p.extra || p.n <= total || p === next).map(p => {
+      const ok = p.n <= total, don = r.donnees[p.n];
+      return `<div class="qrow pal${ok ? ' ok' : ''}"><div><b>${p.n} ★</b> · ${esc(p.t)}${ok ? `<div class="muted small">${don ? `Reçue le ${esc(fdate(don.slice(0, 10), { day: 'numeric', month: 'long' }))} ✓` : 'Débloquée ! Montre-la à maman.'}</div>` : ''}</div>
+        <div>${ok ? (don ? '<span aria-label="reçue">🎁</span>' : `<button class="btn light small" data-give="${p.n}">Maman me l’a donnée</button>`) : `<span class="muted small" style="white-space:nowrap">encore ${p.n - total}</span>`}</div></div>`;
+    }).join('')}<p class="muted small">La liste se règle avec maman dans les <a href="#/reglages">réglages</a>.</p></div>`;
+  const got = BADGES.filter(b => r.badges[b[0]]).length;
+  h += `<div class="card"><h2>Mes badges <span class="muted small">${got}/${BADGES.length}</span></h2><div class="bdgs">${BADGES.map(b => `<div class="bdg${r.badges[b[0]] ? ' on' : ''}"><span class="bi" aria-hidden="true">${b[1]}</span><b>${esc(b[2])}</b><span class="small muted">${esc(b[3])}</span></div>`).join('')}</div></div>`;
+  h += `<div class="card"><h2>Comment gagner des étoiles</h2><table class="gain">${[
+      ['Séance du planning cochée', 3], ['Séance de minuteur terminée', 2], ['Quiz terminé', 2], ['Refaire ses erreurs', 3], ['Séance de cartes (5 cartes ou plus)', 2],
+      ['Feuille blanche', 3], ['Fiche de révision lue', 1], ['Phrases ou partie de rédaction', 2], ['Série de code notée', 2],
+      ['Bonus : chaque jour où tu travailles', 2], ['Bonus : 5 jours de suite (puis 10, 15…)', 5]].map(([l, n]) => `<tr><td>${l}</td><td><b>+${n} ★</b></td></tr>`).join('')}</table>
+    <p class="muted small">Ce qui compte, c’est l’effort : même un quiz raté rapporte des étoiles. Tu ne perds jamais tes étoiles. Au maximum ${MAX_JOUR} ★ par jour, sans compter les bonus.</p></div>`;
+  app().innerHTML = h;
+  $$('[data-give]').forEach(b => b.onclick = () => { r.donnees[b.dataset.give] = nowISO(); save(); confetti(50); render(); });
+}
+function rewardsLines(from) {
+  const r = R(), days = starsByDay(), total = starsTotal(days), lv = niveau(total), out = [];
+  out.push(`Étoiles : +${starsTotal(days, from)} sur la période · ${total} au total · niveau ${lv.n} (${lv.nom})`);
+  const pl = palierList(total).filter(p => p.n <= total && ((r.atteints[p.n] || '') >= from || !r.donnees[p.n]));
+  pl.forEach(p => out.push(`- Récompense « ${p.t} » (${p.n} ★) : ${r.donnees[p.n] ? 'reçue le ' + fdate(r.donnees[p.n].slice(0, 10), { day: 'numeric', month: 'long' }) : 'à lui donner'}`));
+  const nb = BADGES.filter(b => (r.badges[b[0]] || '') >= from).map(b => b[2]);
+  if (nb.length) out.push(`Badges gagnés : ${nb.join(', ')}`);
+  if (r.modif && r.modif.slice(0, 10) >= from) out.push(`La liste des récompenses a été modifiée le ${fdate(r.modif.slice(0, 10), { day: 'numeric', month: 'long' })}.`);
+  return out;
+}
+let palWork = null;
+function palierEditor() {
+  palWork = paliers().map(x => x.slice());
+  return `<div class="card"><h2>Mes récompenses</h2><p class="muted small">À régler avec maman. Tu gagnes des étoiles en travaillant ; à chaque palier, une vraie récompense.</p>
+    <div id="pal">${palWork.map((p, i) => `<div class="palrow"><input type="number" min="1" step="1" value="${p[0]}" data-pn="${i}" aria-label="Nombre d’étoiles" class="num"><span>★</span>
+      <input type="text" value="${esc(p[1])}" data-pt="${i}" aria-label="Récompense"><button class="btn ghost small" data-pdel="${i}" aria-label="Supprimer ce palier">✕</button></div>`).join('')}</div>
+    <div class="tools"><button class="btn light" id="padd">Ajouter un palier</button><button class="btn ghost" id="pdef">Remettre la liste proposée</button></div></div>`;
+}
+function bindPalierEditor() {
+  const r = R(), keep = () => { r.paliers = palWork.map(x => x.slice()); r.modif = nowISO(); save(); };
+  $$('[data-pn]').forEach(i => i.addEventListener('change', () => { const v = Math.round(+i.value); if (v > 0) { palWork[+i.dataset.pn][0] = v; keep(); } }));
+  $$('[data-pt]').forEach(i => i.addEventListener('input', () => { palWork[+i.dataset.pt][1] = i.value; keep(); }));
+  $$('[data-pdel]').forEach(b => b.onclick = () => { if (palWork.length <= 1) return; palWork.splice(+b.dataset.pdel, 1); keep(); render(); });
+  $('#padd').onclick = () => { palWork.push([(palWork[palWork.length - 1] || [0])[0] + 100, 'Nouvelle récompense']); keep(); render(); };
+  $('#pdef').onclick = () => { r.paliers = null; r.modif = nowISO(); save(); render(); };
 }
 
 /* ------------------------------------------------------------------ réglages */
@@ -801,6 +1105,7 @@ function viewSettings() {
       <div class="field"><span>Taille du texte</span><div class="seg">${[1, 2, 3].map(n => `<button data-taille="${n}" class="${g.taille === n ? 'on' : ''}" style="font-size:${[1, 1.15, 1.3][n - 1]}rem">A${'+'.repeat(n - 1)}</button>`).join('')}</div></div>
       <div class="field"><span>Couleurs</span><div class="seg">${[['auto', 'Automatique'], ['clair', 'Clair'], ['sombre', 'Sombre']].map(([k, l]) => `<button data-th="${k}" class="${g.theme === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
       <div class="field"><span>Lecture à voix haute</span>${sayBtn('Bonjour ! Je lis les questions et les cartes à voix haute.', 'fr-FR', 'Tester la voix')}</div></div>
+    ${palierEditor()}
     <div class="card"><h2>Installer l’appli</h2>${standalone() ? '<p>L’appli est installée. 👍</p>' : `
       ${installEvt ? '<button class="btn" id="install2">Installer maintenant</button>' : ''}
       <p><b>Sur le téléphone :</b> dans Chrome, touche le menu ⋮ puis « Installer l’application » (ou « Ajouter à l’écran d’accueil »).</p>
@@ -812,8 +1117,9 @@ function viewSettings() {
   $('#mail').addEventListener('input', e => { g.mail = e.target.value.trim(); save(); });
   $$('[data-taille]').forEach(b => b.onclick = () => { g.taille = +b.dataset.taille; save(); applyLook(); render(); });
   $$('[data-th]').forEach(b => b.onclick = () => { g.theme = b.dataset.th; g.themeChoisi = true; save(); applyLook(); render(); });
+  bindPalierEditor();
   const i2 = $('#install2'); if (i2) i2.onclick = async () => { installEvt.prompt(); await installEvt.userChoice; installEvt = null; render(); };
-  $('#reset').onclick = () => { if (confirm('Effacer tous tes scores, tes cartes et ton planning coché ? Ce n’est pas réversible.')) { const keep = S.reglages; S = blank(); S.reglages = keep; save(); toast('Progression effacée.'); go('#/'); } };
+  $('#reset').onclick = () => { if (confirm('Effacer tous tes scores, tes cartes et ton planning coché ? Ce n’est pas réversible.')) { const keep = S.reglages, pal = S.recomp && S.recomp.paliers; S = blank(); S.reglages = keep; R().paliers = pal; R().intro = false; save(); toast('Progression effacée.'); go('#/'); } };
 }
 
 /* ------------------------------------------------------------------ démarrage */
@@ -822,6 +1128,7 @@ async function start() {
   matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyLook);
   try { await loadContent(); }
   catch (e) { app().innerHTML = `<div class="card"><h2>Pas de connexion</h2><p>Ouvre l’appli une première fois avec internet. Ensuite, elle marchera aussi sans connexion.</p><button class="btn" onclick="location.reload()">Réessayer</button></div>`; return; }
+  if (!S.recomp) { R(); rewardsCheck(true); save(); }
   if (S.timer && S.timer.run) { tCheck(); if (T().run) { startTLoop(); tWakeOn(); } }
   render();
   if ('serviceWorker' in navigator && window.isSecureContext) {
