@@ -77,9 +77,9 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-say]
 
 /* ------------------------------------------------------------------ petits messages */
 let toastT;
-function toast(msg) {
+function toast(msg, ms = 2600) {
   let t = $('.toast'); if (!t) { t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); document.body.append(t); }
-  t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 2600);
+  t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, ms);
 }
 
 /* ------------------------------------------------------------------ cartes mémoire espacées */
@@ -134,24 +134,119 @@ function rateCard(card, knew) {
   save();
 }
 
-/* ------------------------------------------------------------------ minuteur de séance (25 min + 5 min de pause) */
-const TIMER = { left: 25 * 60, run: false, mode: 'travail', id: null };
-function timerTick() {
-  TIMER.left--;
-  if (TIMER.left <= 0) {
-    try { navigator.vibrate && navigator.vibrate([300, 150, 300]); } catch (e) { }
-    if (TIMER.mode === 'travail') { TIMER.mode = 'pause'; TIMER.left = 5 * 60; toast('Bravo ! 25 minutes. Pause de 5 minutes : lève-toi, bois de l’eau.'); }
-    else { TIMER.mode = 'travail'; TIMER.left = 25 * 60; TIMER.run = false; clearInterval(TIMER.id); toast('La pause est finie.'); }
+/* ------------------------------------------------------------------ minuteur façon Time Timer
+   Disque rouge sur un cadran de 60 minutes. Le temps est calculé à partir de l'heure de fin :
+   il reste juste même si l'écran s'éteint ou si on change d'appli. Son doux + vibration à la fin. */
+const PAUSE_MIN = 5, DUREES = [15, 20, 25];
+const workMin = () => DUREES.includes(S.reglages.minuteur) ? S.reglages.minuteur : 25;
+function T() {   // état du minuteur, gardé sur l'appareil
+  if (!S.timer || !S.timer.mode) S.timer = { mode: 'travail', run: false, end: 0, left: workMin() * 60, total: workMin() * 60 };
+  return S.timer;
+}
+function tLeft() { const x = T(); return x.run ? Math.max(0, Math.ceil((x.end - Date.now()) / 1000)) : x.left; }
+let tLoop = null, tAudio = null, tWake = null, tMsg = '';
+function tSound(kind) {
+  try {
+    if (!tAudio) return;
+    tAudio.resume && tAudio.resume();
+    const notes = kind === 'travail' ? [659.3, 784, 987.8] : [784, 659.3];
+    notes.forEach((f, i) => {
+      const t0 = tAudio.currentTime + i * 0.45, o = tAudio.createOscillator(), g = tAudio.createGain();
+      o.type = 'sine'; o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.35, t0 + 0.03); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.2);
+      o.connect(g).connect(tAudio.destination); o.start(t0); o.stop(t0 + 1.25);
+    });
+  } catch (e) { }
+  try { navigator.vibrate && navigator.vibrate([400, 200, 400, 200, 400]); } catch (e) { }
+}
+async function tWakeOn() { try { if (!tWake && 'wakeLock' in navigator && document.visibilityState === 'visible') { tWake = await navigator.wakeLock.request('screen'); tWake.addEventListener('release', () => { tWake = null; }); } } catch (e) { tWake = null; } }
+function tWakeOff() { try { tWake && tWake.release(); } catch (e) { } tWake = null; }
+function tCheck() {   // passe de la séance à la pause, puis de la pause à l'arrêt
+  const x = T(); if (!x.run || Date.now() < x.end) return false;
+  if (x.mode === 'travail') {
+    const pauseEnd = x.end + PAUSE_MIN * 60000;
+    if (Date.now() < pauseEnd) {
+      Object.assign(x, { mode: 'pause', run: true, end: pauseEnd, total: PAUSE_MIN * 60 });
+      tMsg = `Bravo ! ${workMin()} minutes de travail. Pause de ${PAUSE_MIN} minutes : lève-toi, bois de l’eau.`;
+      tSound('travail'); (document.querySelector('[data-tbox]') || toast(tMsg, 6000)); save(); return true;
+    }
   }
-  const el = $('#timer'); if (el) el.textContent = `${pad(Math.floor(TIMER.left / 60))}:${pad(TIMER.left % 60)}`;
-  const lab = $('#timerlab'); if (lab) lab.textContent = TIMER.mode === 'travail' ? 'Séance de travail' : 'Pause';
+  Object.assign(x, { mode: 'travail', run: false, end: 0, left: workMin() * 60, total: workMin() * 60 });
+  tMsg = 'La pause est finie. Tu peux lancer une nouvelle séance.';
+  tSound('pause'); (document.querySelector('[data-tbox]') || toast(tMsg, 6000)); tWakeOff(); stopTLoop(); save(); return true;
 }
+function startTLoop() { if (!tLoop) tLoop = setInterval(() => { if (tCheck()) tRefresh(); else tPaint(); }, 500); }
+function stopTLoop() { clearInterval(tLoop); tLoop = null; }
 function timerToggle() {
-  TIMER.run = !TIMER.run;
-  if (TIMER.run) TIMER.id = setInterval(timerTick, 1000); else clearInterval(TIMER.id);
-  render();
+  const x = T();
+  try { if (!tAudio) { const A = window.AudioContext || window.webkitAudioContext; if (A) tAudio = new A(); } tAudio && tAudio.resume && tAudio.resume(); } catch (e) { }
+  if (x.run) { x.left = tLeft(); x.run = false; tWakeOff(); stopTLoop(); }
+  else { x.end = Date.now() + x.left * 1000; x.run = true; tMsg = ''; tWakeOn(); startTLoop(); }
+  save(); tRefresh();
 }
-function timerReset() { clearInterval(TIMER.id); Object.assign(TIMER, { left: 25 * 60, run: false, mode: 'travail' }); render(); }
+function timerReset() { S.timer = null; T(); tMsg = ''; tWakeOff(); stopTLoop(); save(); tRefresh(); }
+function timerSetDur(m) { const x = T(); if (x.run || x.mode !== 'travail') return; S.reglages.minuteur = m; Object.assign(x, { left: m * 60, total: m * 60 }); save(); tRefresh(); }
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !S || !S.timer) return;
+  if (tCheck()) tRefresh(); else tPaint();
+  if (T().run) { tWakeOn(); startTLoop(); }
+});
+/* le cadran : 0 en haut, les minutes vont dans le sens inverse des aiguilles, comme sur le vrai Time Timer */
+function tPt(r, deg) { const a = deg * Math.PI / 180; return [50 - r * Math.sin(a), 50 - r * Math.cos(a)]; }
+function tSector(sec) {
+  const deg = Math.min(360, sec / 10);   // 60 minutes = 360 degrés
+  if (deg <= 0.05) return '';
+  if (deg >= 359.95) return 'M50 16A34 34 0 1 0 50 84A34 34 0 1 0 50 16Z';
+  const [x, y] = tPt(34, deg);
+  return `M50 50L50 16A34 34 0 ${deg > 180 ? 1 : 0} 0 ${x.toFixed(2)} ${y.toFixed(2)}Z`;
+}
+function tFace() {
+  let s = '<circle cx="50" cy="50" r="48" class="tt-face"/>';
+  for (let m = 0; m < 60; m++) {
+    const big = m % 5 === 0, [x1, y1] = tPt(35.5, m * 6), [x2, y2] = tPt(big ? 39.5 : 37.6, m * 6);
+    s += `<line x1="${x1.toFixed(2)}" y1="${y1.toFixed(2)}" x2="${x2.toFixed(2)}" y2="${y2.toFixed(2)}" class="${big ? 'tt-tick big' : 'tt-tick'}"/>`;
+  }
+  return s;
+}
+function tLabels() {
+  let s = '';
+  for (let m = 0; m < 60; m += 5) { const [x, y] = tPt(43.6, m * 6); s += `<text x="${x.toFixed(2)}" y="${y.toFixed(2)}" class="tt-num">${m}</text>`; }
+  return s;
+}
+const tFmt = s => `${pad(Math.floor(s / 60))}:${pad(s % 60)}`;
+function tAria(s) { const m = Math.ceil(s / 60); return `${T().mode === 'travail' ? 'Séance de travail' : 'Pause'} : il reste ${m} minute${m > 1 ? 's' : ''}`; }
+function timerHTML(big) {
+  const x = T(), left = tLeft(), work = x.mode === 'travail';
+  const title = work ? `Séance de travail · ${workMin()} min` : `Pause · ${PAUSE_MIN} min`;
+  const durs = DUREES.map(m => `<button data-tdur="${m}" class="${workMin() === m ? 'on' : ''}" ${x.run || !work ? 'disabled' : ''}>${m} min</button>`).join('');
+  return `<div class="tt ${big ? 'tt-big' : ''} ${work ? '' : 'tt-pause'}">
+    <div class="tt-head"><h2 style="margin:0" data-tlab>${title}</h2>${big ? '' : '<a class="btn ghost small" href="#/minuteur">Grand écran</a>'}</div>
+    <svg class="tt-dial" viewBox="0 0 100 100" role="img" aria-label="${esc(tAria(left))}" data-tdial>
+      ${tFace()}<path d="${tSector(left)}" class="tt-red" data-tsec/>${tLabels()}<circle cx="50" cy="50" r="5.5" class="tt-knob"/></svg>
+    <div class="tt-digits" data-tdig aria-hidden="true">${tFmt(left)}</div>
+    ${tMsg ? `<p class="tt-msg" role="status">${esc(tMsg)}</p>` : ''}
+    <div class="tools tt-tools"><button class="btn" data-tgo>${x.run ? 'Pause' : (left < x.total ? 'Reprendre' : 'Démarrer')}</button><button class="btn ghost" data-treset>Recommencer</button></div>
+    <div class="seg tt-durs" aria-label="Durée de la séance">${durs}</div>
+    <p class="muted small tt-help">${work ? `${workMin()} minutes de travail, puis ${PAUSE_MIN} minutes de pause. Un son et une vibration t’avertissent.` : 'Lève-toi, bouge, bois de l’eau. La pause s’arrête toute seule.'}</p>
+  </div>`;
+}
+function tBind(root) {
+  $$('[data-tgo]', root).forEach(b => b.onclick = timerToggle);
+  $$('[data-treset]', root).forEach(b => b.onclick = timerReset);
+  $$('[data-tdur]', root).forEach(b => b.onclick = () => timerSetDur(+b.dataset.tdur));
+}
+function tPaint() {
+  const left = tLeft();
+  $$('[data-tsec]').forEach(e => e.setAttribute('d', tSector(left)));
+  $$('[data-tdig]').forEach(e => e.textContent = tFmt(left));
+  $$('[data-tdial]').forEach(e => e.setAttribute('aria-label', tAria(left)));
+}
+function tRefresh() { $$('[data-tbox]').forEach(box => { box.innerHTML = timerHTML(box.dataset.tbox === 'big'); tBind(box); }); }
+function timerBox(big) { return `<div class="card" data-tbox="${big ? 'big' : 'small'}">${timerHTML(big)}</div>`; }
+function viewTimer() {
+  app().innerHTML = `<a class="back" href="#/">← Accueil</a>${timerBox(true)}`;
+  tBind(app()); if (T().run) startTLoop();
+}
 
 /* ------------------------------------------------------------------ navigation */
 const app = () => $('#app');
@@ -177,6 +272,7 @@ function render() {
   if (p === 'planning') { setTab('planning'); return viewPlanning(); }
   if (p === 'resultats') { setTab('resultats'); return viewResults(); }
   if (p === 'reglages') { setTab(''); return viewSettings(); }
+  if (p === 'minuteur') { setTab('home'); return viewTimer(); }
   go('#/');
 }
 function actionLink(a) {
@@ -244,15 +340,12 @@ function viewHome() {
   h += `<div class="card"><div class="spread"><div><h2 style="margin:0">Cartes du jour</h2>
       <div class="muted">${st.due ? plural(st.due, 'carte') + ' à revoir' : 'Aucune carte à revoir'}${newLeftToday() && st.nouv ? ` · ${Math.min(newLeftToday(), st.nouv)} nouvelles` : ''}</div></div>
       <a class="btn${sessionN ? '' : ' ghost'}" href="#/cartes/jour">${sessionN ? 'Commencer' : 'Voir'}</a></div></div>`;
-  h += `<div class="card"><div class="spread"><div><h2 style="margin:0" id="timerlab">${TIMER.mode === 'travail' ? 'Séance de travail' : 'Pause'}</h2>
-      <div class="muted small">25 minutes de travail, puis 5 minutes de pause.</div></div>
-      <div class="timer" id="timer" aria-live="off">${pad(Math.floor(TIMER.left / 60))}:${pad(TIMER.left % 60)}</div></div>
-      <div class="tools"><button class="btn" id="tgo">${TIMER.run ? 'Pause' : 'Démarrer'}</button><button class="btn ghost" id="treset">Recommencer</button></div></div>`;
+  h += timerBox(false);
   const sk = streak();
   if (sk > 1) h += `<p class="muted" style="text-align:center">🔥 ${sk} jours de suite. Continue comme ça !</p>`;
   app().innerHTML = h;
   bindPlanChecks(app());
-  $('#tgo').onclick = timerToggle; $('#treset').onclick = timerReset;
+  tBind(app()); if (T().run) startTLoop();
   const seen = $('[data-seen]'); if (seen) seen.addEventListener('click', () => { S.vu = C.version; save(); });
   const ins = $('#install'); if (ins) ins.onclick = async () => { installEvt.prompt(); await installEvt.userChoice; installEvt = null; render(); };
 }
@@ -729,6 +822,7 @@ async function start() {
   matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyLook);
   try { await loadContent(); }
   catch (e) { app().innerHTML = `<div class="card"><h2>Pas de connexion</h2><p>Ouvre l’appli une première fois avec internet. Ensuite, elle marchera aussi sans connexion.</p><button class="btn" onclick="location.reload()">Réessayer</button></div>`; return; }
+  if (S.timer && S.timer.run) { tCheck(); if (T().run) { startTLoop(); tWakeOn(); } }
   render();
   if ('serviceWorker' in navigator && window.isSecureContext) {
     try {

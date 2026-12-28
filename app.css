@@ -242,3 +242,22 @@ textarea:focus,input:focus{outline:3px solid var(--acc2);border-color:var(--acc)
 
 .mic.on{background:var(--ko);border-color:var(--ko);color:#fff}
 .interim{font-style:italic;align-self:center}
+
+/* minuteur façon Time Timer */
+.tt{display:flex;flex-direction:column;align-items:center;text-align:center}
+.tt-head{display:flex;justify-content:space-between;align-items:center;width:100%;gap:8px;flex-wrap:wrap;text-align:left}
+.tt-dial{display:block;width:210px;height:210px;margin:10px auto 2px}
+.tt-big .tt-dial{width:min(86vw,460px);height:min(86vw,460px)}
+.tt-face{fill:#ffffff;stroke:#1b2233;stroke-width:1.4}
+.tt-tick{stroke:#1b2233;stroke-width:.45}.tt-tick.big{stroke-width:1}
+.tt-num{font:700 6px Carlito,Calibri,Arial,sans-serif;fill:#1b2233;text-anchor:middle;dominant-baseline:central}
+.tt-red{fill:#e03131;transition:d .45s linear}
+.tt-pause .tt-red{fill:#2f9e44}
+.tt-knob{fill:#ffffff;stroke:#1b2233;stroke-width:1.2}
+.tt-digits{font-variant-numeric:tabular-nums;font-size:1.25rem;font-weight:700;color:var(--soft)}
+.tt-big .tt-digits{font-size:1.7rem}
+.tt-msg{background:var(--okbg);color:var(--ok);border-radius:12px;padding:8px 12px;font-weight:700;margin:8px 0}
+.tt-tools{justify-content:center}
+.tt-durs{justify-content:center;margin-top:8px}
+.tt-help{margin-top:8px}
+.seg button:disabled{opacity:.45;cursor:default}
