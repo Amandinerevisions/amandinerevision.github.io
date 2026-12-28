@@ -37,7 +37,7 @@ const sayBtn = (text, lang = 'fr-FR', label = 'Écouter') =>
 
 /* ------------------------------------------------------------------ données de l'appareil */
 const KEY = 'mes-revisions-v1';
-const blank = () => ({ v: 1, reglages: { prenom: '', mail: '', taille: 1, theme: 'clair', themeChoisi: false }, quiz: {}, cartes: {}, nouv: {}, log: [], plan: {}, redac: {}, fb: {}, envoi: null, vu: null, code: { series: [] }, recomp: null, codeJour: null });
+const blank = () => ({ auto: null, v: 1, reglages: { prenom: '', mail: '', taille: 1, theme: 'clair', themeChoisi: false }, quiz: {}, cartes: {}, nouv: {}, log: [], plan: {}, redac: {}, fb: {}, envoi: null, vu: null, code: { series: [] }, recomp: null, codeJour: null });
 let S;
 function load() {
   try {
@@ -786,7 +786,7 @@ function viewResults() {
       <div class="stat"><b>${hm(r.min)}</b>de travail sur ${plural(r.days, 'jour')}</div>
       <div class="stat"><b>★ ${starsTotal(starsByDay(), since.from)}</b>étoiles gagnées</div>
       <div class="stat"><b>${r.pomo}</b>séances de minuteur terminées</div></div>
-    <div class="card" style="margin-top:14px"><h2>Envoyer mes résultats à maman</h2>
+    <div class="card" style="margin-top:14px"><h2>Envoyer mes résultats à maman</h2>${autoInfo()}
       ${mail ? `<p class="muted small">À : ${esc(mail)}</p>` : `<div class="pouce"><b>Adresse de maman :</b> ajoute-la d’abord dans les <a href="#/reglages">réglages</a>.</div>`}
       <div class="tools">${mail ? `<a class="btn" id="sendmail" href="mailto:${encodeURIComponent(mail)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}">Envoyer par mail</a>
         <a class="btn ghost" id="sendgmail" target="_blank" rel="noopener" href="https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(mail)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}">Ouvrir dans Gmail</a>` : ''}
@@ -984,7 +984,7 @@ function rewardsCheck(silent) {
   const newP = palierList(total).filter(p => p.n <= total && !r.atteints[p.n]);
   newB.forEach(b => { r.badges[b[0]] = t; }); newP.forEach(p => { r.atteints[p.n] = t; });
   if (newB.length || newP.length) save();
-  if (!silent) { newP.forEach(p => celebQ.push({ k: 'palier', p })); newB.forEach(b => celebQ.push({ k: 'badge', b })); setTimeout(showCeleb, 400); }
+  if (!silent) { newP.forEach(p => { celebQ.push({ k: 'palier', p }); autoQueuePalier(p, total); }); newB.forEach(b => celebQ.push({ k: 'badge', b })); setTimeout(showCeleb, 400); }
   updateStarsTop(total);
   return total;
 }
@@ -1088,6 +1088,73 @@ function bindPalierEditor() {
   $('#pdef').onclick = () => { r.paliers = null; r.modif = nowISO(); save(); render(); };
 }
 
+/* ------------------------------------------------------------------ envoi automatique des résultats à maman
+   Réglé dans content.json (envoiAuto) : freq « jour » (chaque soir, dès que l'appli est ouverte après l'heure) ou « semaine » (le dimanche soir).
+   Si un soir est manqué, le mail part le lendemain avec tout ce qui manque. */
+const AUTO = () => (C && C.envoiAuto && C.envoiAuto.url) ? C.envoiAuto : null;
+function appareil() { const u = navigator.userAgent; return /CrOS/.test(u) ? 'le Chromebook' : /Android/.test(u) ? 'le téléphone' : /iPhone|iPad/.test(u) ? 'l’iPhone ou l’iPad' : 'l’ordinateur'; }
+function autoSt() { if (!S.auto) S.auto = { lastAt: toDate(today()).toISOString(), lastDay: addDays(today(), -1), queue: [] }; if (!S.auto.queue) S.auto.queue = []; return S.auto; }
+function autoDue() {
+  const a = AUTO(); if (!a) return null;
+  const st = autoSt(), t = today(), h = new Date().getHours(), heure = a.heure ?? 19;
+  if (a.freq === 'semaine') {
+    if ((toDate(t).getDay() === 0 && h >= heure && st.lastDay < t) || daysBetween(st.lastDay, t) >= 7) return { day: t, kind: 'semaine' };
+    return null;
+  }
+  if (h >= heure && st.lastDay < t) return { day: t, kind: 'jour' };
+  if (st.lastDay < addDays(t, -1) && S.log.some(l => l.at > st.lastAt && l.d < t)) return { day: addDays(t, -1), kind: 'rattrapage' };
+  return null;
+}
+function autoText(a, st) {
+  const since = st.lastAt, from = ymd(new Date(since)), per = { from, fn: l => l.at > since };
+  const r = summary(per), days = starsByDay();
+  const when = a.freq === 'semaine' ? 'chaque dimanche soir' : 'chaque soir';
+  const texte = `Envoi automatique (${when}), depuis ${appareil()}.\n\n` + reportText(per);
+  const resume = { etoiles: starsTotal(days, from), total: starsTotal(days), quiz: r.quiz.length, plan: r.plan.length, pomo: r.pomo, code: r.code.map(l => `${l.s}/${l.n}`).join(' ') };
+  return { texte, resume };
+}
+async function autoPost(a, sujet, texte, resume) {
+  const res = await fetch(a.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ jeton: a.jeton, sujet, texte, resume, appareil: appareil() }) });
+  let ok = res.ok; try { const j = await res.json(); ok = !!j.ok; } catch (e) { }
+  return ok;
+}
+let autoBusy = false;
+async function autoSend() {
+  const a = AUTO(); if (!a || autoBusy || !navigator.onLine) return;
+  const st = autoSt();
+  if (st.fail && Date.now() - st.fail < 10 * 60000) return;   // après un échec, on réessaie 10 minutes plus tard
+  autoBusy = true;
+  try {
+    while (st.queue.length) {
+      const m = st.queue[0];
+      if (!(await autoPost(a, m.sujet, m.texte, {}))) throw new Error('envoi');
+      st.queue.shift(); save();
+    }
+    const due = autoDue();
+    if (due) {
+      const now = new Date().toISOString(), { texte, resume } = autoText(a, st);
+      const sujet = a.freq === 'semaine' ? `Mes révisions : la semaine jusqu’au ${fdate(due.day, { day: 'numeric', month: 'long' })}`
+        : `Mes révisions : ${fdate(due.day)}`;
+      if (!(await autoPost(a, sujet, texte, resume))) throw new Error('envoi');
+      st.lastAt = now; st.lastDay = due.day; st.sentAt = now; st.fail = 0; save();
+      if (location.hash.startsWith('#/resultats') || location.hash.startsWith('#/reglages')) render();
+    }
+  } catch (e) { st.fail = Date.now(); save(); }
+  finally { autoBusy = false; }
+}
+function autoQueuePalier(p, total) {
+  if (!AUTO()) return;
+  autoSt().queue.push({ sujet: `Mes révisions : récompense débloquée (${p.t})`,
+    texte: `Récompense débloquée le ${fdate(today())} : « ${p.t} » (palier de ${p.n} étoiles).\nTotal : ${total} étoiles.\n\nEnvoyé automatiquement par l’appli Mes révisions (${appareil()}).` });
+  save(); setTimeout(autoSend, 1500);
+}
+function autoInfo() {
+  const a = AUTO(); if (!a) return '';
+  const st = autoSt(), quand = a.freq === 'semaine' ? 'chaque dimanche soir' : `chaque soir (dès que tu ouvres l’appli après ${a.heure ?? 19} h)`;
+  return `<div class="pouce"><b>Envoi automatique</b> Tes résultats partent tout seuls à maman ${quand}, et quand tu débloques une récompense.
+    ${st.sentAt ? `<span class="muted small">Dernier envoi : ${esc(fdate(ymd(new Date(st.sentAt)), { weekday: 'long', day: 'numeric', month: 'long' }))}.</span>` : ''}</div>`;
+}
+
 /* ------------------------------------------------------------------ réglages */
 function applyLook() {
   const r = document.documentElement, g = S.reglages;
@@ -1103,6 +1170,7 @@ function viewSettings() {
       <label class="field"><span>Adresse mail de maman (pour envoyer mes résultats)</span><input type="email" id="mail" value="${esc(g.mail)}" autocomplete="off" inputmode="email"></label>
       <div class="field"><span>Taille du texte</span><div class="seg">${[1, 2, 3].map(n => `<button data-taille="${n}" class="${g.taille === n ? 'on' : ''}" style="font-size:${[1, 1.15, 1.3][n - 1]}rem">A${'+'.repeat(n - 1)}</button>`).join('')}</div></div>
       <div class="field"><span>Couleurs</span><div class="seg">${[['auto', 'Automatique'], ['clair', 'Clair'], ['sombre', 'Sombre']].map(([k, l]) => `<button data-th="${k}" class="${g.theme === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+      ${autoInfo()}
       <div class="field"><span>Lecture à voix haute</span>${sayBtn('Bonjour ! Je lis les questions et les cartes à voix haute.', 'fr-FR', 'Tester la voix')}</div></div>
     ${palierEditor()}
     <div class="card"><h2>Installer l’appli</h2>${standalone() ? '<p>L’appli est installée. 👍</p>' : `
@@ -1131,6 +1199,9 @@ async function start() {
   else { const tot = starsTotal(), r = R(); Object.keys(r.atteints).forEach(n => { if (+n > tot && !r.donnees[n]) delete r.atteints[n]; }); }
   if (S.timer && S.timer.run) { tCheck(); if (T().run) { startTLoop(); tWakeOn(); } }
   render();
+  setTimeout(autoSend, 3000); setInterval(autoSend, 10 * 60000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') autoSend(); });
+  window.addEventListener('online', () => autoSend());
   if ('serviceWorker' in navigator && window.isSecureContext) {
     try {
       const hadController = !!navigator.serviceWorker.controller;
